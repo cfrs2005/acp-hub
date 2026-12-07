@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 // Smoke test without MCP: drive each agent directly via acp-client.
 // usage: node scripts/smoke.mjs [--agent <id>]
+// Agents not installed locally are reported as SKIP; --agent <id> runs (and fails) even when it is missing.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { AGENTS, getAgent } from "../agents.mjs";
+import { AGENTS, getAgent, resolveCommand } from "../agents.mjs";
 import { AcpSession } from "../acp-client.mjs";
 
 const argv = process.argv.slice(2);
 const only = argv.includes("--agent") ? argv[argv.indexOf("--agent") + 1] : null;
 const agents = only ? [getAgent(only)] : AGENTS;
 const TIMEOUT = 240;
+// Same availability rule as list_agents: command and (if any) requiredCommand must resolve.
+const missingRuntime = (def) => (!resolveCommand(def.command) ? `command ${def.command} not found`
+  : def.requiredCommand && !resolveCommand(def.requiredCommand) ? `requiredCommand ${def.requiredCommand} not found` : null);
+const skipped = [];
 const results = [];
 
 const tempDirs = [];
@@ -50,6 +55,8 @@ const summarize = (res) => ({
 });
 
 for (const def of agents) {
+  const why = only ? null : missingRuntime(def);
+  if (why) { console.log(`SKIP  ${def.id}: runtime not installed (${why})`); skipped.push(def.id); continue; }
   await runCase(def.id, "a:pong", async () => {
     const { res, info } = await oneTurn(def, tmp(), "Reply with exactly: PONG", "reject");
     console.log(`      initialize: protocolVersion=${info.protocolVersion} agentInfo=${JSON.stringify(info.agentInfo)}`);
@@ -83,5 +90,5 @@ for (const def of agents) {
 }
 
 const fails = results.filter((r) => !r.ok);
-console.log(`\nSUMMARY: ${results.length - fails.length}/${results.length} PASS${fails.length ? `; FAIL: ${fails.map((f) => `${f.agent}/${f.case}`).join(", ")}` : ""}`);
+console.log(`\nSUMMARY: ${results.length - fails.length}/${results.length} PASS${skipped.length ? `, ${skipped.length} SKIP (${skipped.join(", ")})` : ""}${fails.length ? `; FAIL: ${fails.map((f) => `${f.agent}/${f.case}`).join(", ")}` : ""}`);
 setTimeout(() => process.exit(fails.length ? 1 : 0), 500);

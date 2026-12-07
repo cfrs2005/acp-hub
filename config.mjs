@@ -22,7 +22,7 @@ const DEFAULTS = {
   agents: {},                 // {id: partial agent def | null}, merged over the built-in registry (agents.mjs)
 };
 
-const AGENT_KEYS = ["command", "requiredCommand", "args", "env", "sessionMode", "closeOnTimeout", "defaultConfig"];
+const AGENT_KEYS = ["command", "requiredCommand", "args", "env", "sessionMode", "closeOnTimeout", "defaultConfig", "models"];
 
 function expandHome(p) {
   return p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p;
@@ -65,6 +65,8 @@ function validateAgent(file, id, def, baseDir) {
   if ("sessionMode" in def && def.sessionMode !== null && typeof def.sessionMode !== "string") fail(file, `agents.${id}.sessionMode must be a string or null`);
   if ("closeOnTimeout" in def && typeof def.closeOnTimeout !== "boolean") fail(file, `agents.${id}.closeOnTimeout must be a boolean`);
   if ("defaultConfig" in def && !isObj(def.defaultConfig)) fail(file, `agents.${id}.defaultConfig must be an object`);
+  if ("models" in def && def.models !== null && !(Array.isArray(def.models) && def.models.length && def.models.every((m) => typeof m === "string" && m)))
+    fail(file, `agents.${id}.models must be a non-empty array of non-empty strings, or null`);
   return out;
 }
 

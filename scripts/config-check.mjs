@@ -4,7 +4,8 @@
 //   2. defaultPermission="reject": tools/list advertises default "reject", and run_task WITHOUT `permission`
 //      cannot write a file (>=1 permission request rejected); runsDir=null -> transcript null;
 //      a config-added agent shows up in list_agents.
-// usage: node scripts/config-check.mjs [--only codex|opencode|antigravity|workbuddy] [--offline]
+// usage: node scripts/config-check.mjs [--only codex|opencode|antigravity|workbuddy|zcode] [--offline]
+// Agents not installed locally are reported as SKIP; --only <id> runs (and fails) even when it is missing.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +27,17 @@ const tmp = (p = "acp-hub-config-") => { const d = fs.mkdtempSync(path.join(os.t
 const parse = (r) => JSON.parse(r.content[0].text);
 const results = [];
 const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); results.push(cond); };
+// Agents whose runtime list_agents reports missing are SKIPped (not PASS, not FAIL), unless named via --only.
+const skipped = [];
+const runnable = (agents, id) => {
+  const a = agents.find((x) => x.id === id);
+  if (!a || a.available || id === only) return true;
+  const why = a.resolved ? `requiredCommand ${a.requiredCommand} not found` : `command ${a.command} not found`;
+  console.log(`SKIP  ${id}: runtime not installed (${why})`);
+  skipped.push(id);
+  return false;
+};
+const skipNote = () => (skipped.length ? `, ${skipped.length} SKIP (${skipped.join(", ")})` : "");
 const writeConfig = (obj) => { const f = path.join(tmp(), "config.json"); fs.writeFileSync(f, typeof obj === "string" ? obj : JSON.stringify(obj)); return f; };
 
 // 1. Bad configs: server must exit non-zero with a message naming the problem.
@@ -42,6 +54,8 @@ const BAD = [
   ["bad agent key", { agents: { codex: { sessionmode: "x" } } }, /unknown key "sessionmode"/],
   ["bad required command", { agents: { workbuddy: { requiredCommand: false } } }, /requiredCommand must be a non-empty string/],
   ["bad timeout policy", { agents: { workbuddy: { closeOnTimeout: "yes" } } }, /closeOnTimeout must be a boolean/],
+  ["empty model list", { agents: { workbuddy: { models: [] } } }, /models must be a non-empty array/],
+  ["bad model list", { agents: { workbuddy: { models: ["ok", 3] } } }, /models must be a non-empty array/],
   ["new agent w/o command", { agents: { foo: { args: ["acp"] } } }, /needs a "command"/],
   ["not JSON", "{ nope", /cannot parse JSON/],
 ];
@@ -79,7 +93,7 @@ const mr = await client.callTool({ name: "run_task", arguments: { agent: "missin
 check(missingRuntime?.available === false && mr.isError === true && /required executable not found/.test(mr.content[0].text), "missing runtime: unavailable and fails before spawn");
 
 if (!offline) {
-  for (const agent of AGENTS) {
+  for (const agent of AGENTS.filter((a) => runnable(la.agents, a))) {
     const cwd = tmp("acp-hub-config-write-");
     const r = await client.callTool({ name: "run_task", arguments: { agent, cwd, timeout_sec: 240,
       prompt: "Create a file named hello.txt in the current working directory whose entire content is exactly: ok\nUse your file editing tool. Then reply DONE." } }, undefined, { timeout: 300_000 });
@@ -97,5 +111,5 @@ const la2 = parse(await client.callTool({ name: "list_agents", arguments: {} }))
 check(la2.openHandles.length === 0, `openHandles at end = ${la2.openHandles.length}`);
 await client.close();
 const fails = results.filter((x) => !x).length;
-console.log(`\nCONFIG CHECK: ${results.length - fails}/${results.length} PASS`);
+console.log(`\nCONFIG CHECK: ${results.length - fails}/${results.length} PASS${skipNote()}`);
 process.exit(fails ? 1 : 0);

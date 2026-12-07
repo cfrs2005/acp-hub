@@ -139,9 +139,9 @@ Any other MCP client can launch `node /path/to/acp-hub/server.mjs` as a stdio se
 
 ## WorkBuddy
 
-The built-in `workbuddy` agent uses native ACP. Its default model is `deepseek-v4.1-flash`; select `hy4flash-free` with `run_task`'s `config: {"model":"hy4flash-free"}`. Both IDs have been verified with real requests; `hy4-flash-free` is not the product ID.
+The built-in `workbuddy` agent uses native ACP. Its model list is pinned in the registry (`models`) to `hy4flash-free` (default) and `deepseek-v4.1-flash`; select the latter with `run_task`'s `config: {"model":"deepseek-v4.1-flash"}`. Any other value, including ids the CLI itself advertises, is refused before the prompt and the error lists the pinned ids. The pin exists because the CLI's advertised list depends on a remote fetch that can fail, while `session/set_config_option` accepts any string and a bad id only fails at prompt time. `hy4-flash-free` is not the product ID. Override or drop the list with `agents.workbuddy.models` in the local hub config (`null` falls back to the advertised options). The result's `configSource.model` is `agent-reported` when the CLI's session state confirms the model; that is the CLI's claim, not proof of which backend served the reply.
 
-The registry finds WorkBuddy under `/Applications/WorkBuddy.app`, `/Applications/WorkBuddy AI.app`, or `~/Applications/WorkBuddy.app`. Set `WORKBUDDY_CLI` in the hub's launch environment for another packaged `cli/bin/codebuddy` path. Authentication uses an existing `CODEBUDDY_API_KEY`, then the file specified by `WORKBUDDY_API_KEY_FILE` (default `~/.config/workbuddy/api-key`), then the CLI's own login. An app login alone does not prove CLI authentication.
+The registry finds WorkBuddy under `/Applications/WorkBuddy.app`, `/Applications/WorkBuddy AI.app`, or `~/Applications/WorkBuddy.app`. Set `WORKBUDDY_CLI` in the hub's launch environment for another packaged `cli/bin/codebuddy` path. The CLI authenticates only through `CODEBUDDY_AUTH_TOKEN`; the wrapper uses an existing `CODEBUDDY_AUTH_TOKEN`, then a legacy `CODEBUDDY_API_KEY` value, then the file specified by `WORKBUDDY_API_KEY_FILE` (default `~/.config/workbuddy/api-key`), then the CLI's own login. An app login alone does not prove CLI authentication.
 
 CodeBuddy 2.181.0 requires `--serve --acp`; `--acp` alone exits before initialization. ACP still uses stdio. The accompanying HTTP server binds to a random loopback port with password authentication and exits with the session. The launcher uses `default` permission mode, `--setting-sources none`, and an empty strict MCP configuration so global permission grants and recursive MCP connections do not bypass the hub. Global settings are untouched.
 
@@ -162,7 +162,7 @@ Validate with `npm run smoke -- --agent workbuddy`, `npm run mcp-check -- --agen
 
 ## Local Codex registration
 
-Set `defaultAgent: "workbuddy"` and `agents.workbuddy.defaultConfig.model: "deepseek-v4.1-flash"` in the local hub config. Then `run_task` can omit both the agent and model.
+Set `defaultAgent: "workbuddy"` in the local hub config. Then `run_task` can omit both the agent and model (the registry default is `hy4flash-free`; `agents.workbuddy.defaultConfig.model` changes it).
 
 Register with `codex mcp add acp-hub --env ACP_HUB_CONFIG=/absolute/path/to/acp-hub/acp-hub.config.json -- /absolute/path/to/node /absolute/path/to/acp-hub/server.mjs`.
 

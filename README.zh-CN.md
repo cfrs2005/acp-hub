@@ -135,10 +135,11 @@ claude mcp get acp-hub        # 应显示 Connected
 
 本项目直接使用 WorkBuddy 内置 CodeBuddy 的 ACP 接口，无需安装 `workbuddy-orchestrator` 技能。Hub 负责启动、权限应答和多轮会话；调用方负责限定任务范围并验证结果。
 
-- 默认模型：`deepseek-v4.1-flash`。
-- 可选模型：`hy4flash-free`，注意不是 `hy4-flash-free`。两者均已通过真实请求验证。
+- 模型清单在注册表里写死（`models` 字段）：`hy4flash-free`（默认）和 `deepseek-v4.1-flash`，注意不是 `hy4-flash-free`。清单外的值（包括 CLI 自己广告的其他模型）在发 prompt 前报错，错误里列出这两个值。
+- 写死的原因：CLI 广告的模型列表依赖远端拉取，拉取失败时会缺项；而 `session/set_config_option` 对任意字符串都不拒，错误的 id 要到发 prompt 才报「模型不可用」。本地配置的 `agents.workbuddy.models` 可覆盖清单，写 `null` 回到按 CLI 广告列表校验。
+- 结果里 `configSource.model` 为 `agent-reported` 表示 CLI 的会话状态确认了该模型；这是 CLI 的自报，不能证明后端实际由哪个模型应答。
 - 自动查找 `/Applications/WorkBuddy.app`、`/Applications/WorkBuddy AI.app` 或 `~/Applications/WorkBuddy.app`；其他位置用启动环境变量 `WORKBUDDY_CLI` 指向内置 `cli/bin/codebuddy`。
-- 认证顺序：已有 `CODEBUDDY_API_KEY` → `WORKBUDDY_API_KEY_FILE` 指定的文件（默认 `~/.config/workbuddy/api-key`）→ CLI 自身登录态。应用登录态与 CLI 登录态可能不同。
+- 认证顺序（CLI 只认 `CODEBUDDY_AUTH_TOKEN`，包装脚本负责填它）：已有 `CODEBUDDY_AUTH_TOKEN` → 旧变量 `CODEBUDDY_API_KEY` 的值 → `WORKBUDDY_API_KEY_FILE` 指定的文件（默认 `~/.config/workbuddy/api-key`）→ CLI 自身登录态。应用登录态与 CLI 登录态可能不同。
 - CodeBuddy 2.181.0 实测需要 `--serve --acp`，单独 `--acp` 会提前退出。通信仍走 stdio；伴随的 HTTP 服务仅监听 `127.0.0.1` 的随机端口，要求密码认证，关闭会话时一起退出。
 - 使用进程级 `default` 权限模式、`--setting-sources none` 和空 MCP 配置，避免继承全局自动批准规则或递归接入其他 MCP 服务；不修改全局设置。`permission: "reject"` 已验证会拒绝写入。
 
@@ -153,12 +154,12 @@ MCP 调用示例（`cwd` 换成你的工作目录）：
 }
 ```
 
-在 `run_task` 参数中加入 `"config": {"model": "hy4flash-free"}` 即可切换。要改持久默认值，在本地 `acp-hub.config.json` 中写：
+在 `run_task` 参数中加入 `"config": {"model": "deepseek-v4.1-flash"}` 即可切换。要改持久默认值，在本地 `acp-hub.config.json` 中写：
 
 ```json
 {
   "agents": {
-    "workbuddy": { "defaultConfig": { "model": "hy4flash-free" } }
+    "workbuddy": { "defaultConfig": { "model": "deepseek-v4.1-flash" } }
   }
 }
 ```
@@ -167,9 +168,9 @@ MCP 调用示例（`cwd` 换成你的工作目录）：
 
 ## 接入本地 Codex
 
-在本地 `acp-hub.config.json` 设置 `"defaultAgent": "workbuddy"`，并将
-`agents.workbuddy.defaultConfig.model` 设为 `deepseek-v4.1-flash`。这样调用
-`run_task` 时可以省略 `agent` 和 `config.model`。
+在本地 `acp-hub.config.json` 设置 `"defaultAgent": "workbuddy"`。这样调用
+`run_task` 时可以省略 `agent` 和 `config.model`（注册表默认模型是 `hy4flash-free`，
+要换用 `agents.workbuddy.defaultConfig.model` 覆盖）。
 
 用 `codex mcp add acp-hub --env ACP_HUB_CONFIG=/absolute/path/to/acp-hub/acp-hub.config.json -- /absolute/path/to/node /absolute/path/to/acp-hub/server.mjs` 注册。
 用 `codex mcp get acp-hub --json` 查看配置。

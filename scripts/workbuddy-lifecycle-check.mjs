@@ -15,8 +15,8 @@ let endpoint;
 try {
   session = await AcpSession.start(getAgent("workbuddy"), { cwd, runsDir: null });
   pid = session.child.pid;
-  assert.equal(session.configSummary().model, "deepseek-v4.1-flash");
-  console.log("PASS default model is deepseek-v4.1-flash");
+  assert.equal(session.configSummary().model, "hy4flash-free");
+  console.log("PASS default model is hy4flash-free");
   const listeners = execFileSync("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"], { encoding: "utf8" })
     .split("\n").filter((line) => line.startsWith("n")).map((line) => line.slice(1));
   assert.ok(listeners.length > 0 && listeners.every((line) => /^127\.0\.0\.1:\d+$/.test(line)), "listeners must be loopback-only");

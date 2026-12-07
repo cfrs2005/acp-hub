@@ -45,11 +45,11 @@ const PERMISSION_DOC =
 const CONFIG_DOC =
   'config: optional {configId: value} applied with ACP session/set_config_option after session/new and before the prompt, ' +
   'e.g. {"model":"gpt-6.2-sol","reasoning_effort":"high"} for codex, {"model":"opencode-go/glm-5.3"} for opencode, ' +
-  '{"model":"gemini-pro-orchestrator"} for antigravity, {"model":"hy4flash-free"} for workbuddy (default deepseek-v4.1-flash). ' +
-  'For zcode, omit model for glm-5.3-flash; for complex tasks explicitly use {"model":"glm-5.4"}. Ids/values come from what the agent advertises (configOptions); ' +
+  '{"model":"gemini-pro-orchestrator"} for antigravity, {"model":"deepseek-v4.1-flash"} for workbuddy (default hy4flash-free). ' +
+  'For zcode, omit model for glm-5.3-flash; for complex tasks explicitly use {"model":"glm-5.4"}. Ids/values come from what the agent advertises (configOptions), except that an agent with a pinned model list in the registry (workbuddy) only accepts those models; ' +
   "a wrong configId or value fails fast without sending the prompt and the error lists every valid configId / value, so " +
   "if unsure, pass a guess and read the error. Setting the session mode (configId \"mode\" or any mode-category option) is refused. " +
-  "The result's `config` shows the final value of every option (check config.model).";
+  "The result's `config` shows the final value of every option (check config.model); `configSource` says per option whether the agent reported it (agent-reported) or only the hub's request is known (requested-unconfirmed).";
 
 const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
 const fail = (msg) => ({ isError: true, content: [{ type: "text", text: msg }] });
@@ -110,6 +110,7 @@ server.registerTool("list_agents", {
   settings: { configFile: CONFIG.file, defaultAgent: DEFAULT_AGENT, defaultPermission: DEFAULT_PERMISSION, runsDir: CONFIG.runsDir, idleTimeoutSec: CONFIG.idleTimeoutSec, defaultTimeoutSec: CONFIG.defaultTimeoutSec, skillRoots, skillsAudit },
   agents: AGENTS.map((a) => ({ id: a.id, command: a.command, args: a.args, resolved: resolveCommand(a.command),
     ...(a.requiredCommand ? { requiredCommand: a.requiredCommand } : {}), defaultConfig: a.defaultConfig,
+    ...(Array.isArray(a.models) ? { models: a.models } : {}),
     closeOnTimeout: a.closeOnTimeout ?? false,
     available: !!resolveCommand(a.command) && (!a.requiredCommand || !!resolveCommand(a.requiredCommand)) })),
   openHandles: [...pool.entries()].map(([h, s]) => ({ handle: h, agent: s.agentId, sessionId: s.sessionId, idleSec: Math.round((Date.now() - s.lastUsed) / 1000), busy: !!s.turn })),
@@ -147,7 +148,7 @@ server.registerTool("run_task", {
   pool.set(handle, s);
   s.exitPromise.then(() => pool.get(handle) === s && pool.delete(handle));
   const res = await s.prompt(prompt, { permission, timeoutSec: timeout_sec });
-  return json({ handle, config: s.configSummary(), ...res, ...s.agentInfo() });
+  return json({ handle, config: s.configSummary(), configSource: s.configSource(), ...res, ...s.agentInfo() });
 });
 
 server.registerTool("reply_task", {
@@ -163,7 +164,7 @@ server.registerTool("reply_task", {
   if (!s) return fail(`unknown or closed handle: ${handle}`);
   try {
     const res = await s.prompt(prompt, { permission, timeoutSec: timeout_sec });
-    return json({ handle, ...res });
+    return json({ handle, config: s.configSummary(), configSource: s.configSource(), ...res });
   } catch (e) {
     return fail(String(e.message || e));
   }

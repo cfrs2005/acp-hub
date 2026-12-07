@@ -56,6 +56,7 @@ export class AcpSession {
     this.lastUsed = Date.now();
     this.skills = [];
     this.skillTurn = 0;
+    this.configUnconfirmed = {};
   }
 
   _write(rec) {
@@ -71,7 +72,9 @@ export class AcpSession {
     const s = new AcpSession(def, runsDir);
     if (runsDir) fs.mkdirSync(runsDir, { recursive: true });
     try {
-      await withTimeout(s._boot(cwd, { ...(def.defaultConfig || {}), ...config }), initTimeoutSec * 1000, `${def.id}: startup (initialize + session/new) timed out after ${initTimeoutSec}s`);
+      // Keys the caller did not pass come from def.defaultConfig; errors on them name that origin.
+      const fromDefault = Object.keys(def.defaultConfig || {}).filter((k) => !(k in (config || {})));
+      await withTimeout(s._boot(cwd, { ...(def.defaultConfig || {}), ...config }, fromDefault), initTimeoutSec * 1000, `${def.id}: startup (initialize + session/new) timed out after ${initTimeoutSec}s`);
     } catch (e) {
       await s.close();
       throw e;
@@ -79,7 +82,7 @@ export class AcpSession {
     return s;
   }
 
-  async _boot(cwd, config = {}) {
+  async _boot(cwd, config = {}, fromDefault = []) {
     const def = this.def;
     if (def.requiredCommand && !resolveCommand(def.requiredCommand)) throw new Error(`${def.id}: required executable not found: ${def.requiredCommand}`);
     const bin = resolveCommand(def.command);
@@ -148,32 +151,43 @@ export class AcpSession {
         throw new Error(`${def.id}: session/set_mode ${def.sessionMode} failed: ${errText(e)}`);
       }
     }
-    await this._applyConfig(config);
+    await this._applyConfig(config, fromDefault);
   }
 
   // Validate every entry against the agent's advertised configOptions first (no RPC on any error),
   // then session/set_config_option one by one. Mode-category options are never settable here:
   // the permission gate depends on def.sessionMode (e.g. codex read-only).
-  async _applyConfig(config) {
+  // `fromDefault` lists configIds that came from def.defaultConfig rather than the caller: an error on one
+  // of them says so and how to fix it. Strictness is identical: nothing is dropped or substituted.
+  async _applyConfig(config, fromDefault = []) {
     const entries = Object.entries(config || {});
     if (!entries.length) return;
     const opts = this.configOptions || [];
     const errors = [];
+    const badIds = [];
+    const fail = (id, msg) => { errors.push(msg); badIds.push(id); };
     for (const [id, value] of entries) {
       const opt = opts.find((o) => o.id === id);
       if (id === "mode" || opt?.category === "mode") {
-        errors.push(`config "${id}" is a session mode and cannot be set via config (permission policy depends on it)`);
+        fail(id, `config "${id}" is a session mode and cannot be set via config (permission policy depends on it)`);
         continue;
       }
       if (!opt) {
         const settable = opts.filter((o) => o.id !== "mode" && o.category !== "mode").map((o) => o.id);
-        errors.push(`unknown configId "${id}"; valid configIds: ${settable.join(", ") || "(agent advertises none)"}`);
+        fail(id, `unknown configId "${id}"; valid configIds: ${settable.join(", ") || "(agent advertises none)"}`);
         continue;
       }
-      const values = configValues(opt);
+      // A registry `models` list replaces the advertised options for "model" (data-driven, no per-agent branch).
+      const values = id === "model" && Array.isArray(this.def.models) ? this.def.models : configValues(opt);
       if (!values.some((v) => v === value)) {
-        errors.push(`invalid value ${JSON.stringify(value)} for "${id}"; valid values: ${values.map((v) => JSON.stringify(v)).join(", ")}`);
+        fail(id, `invalid value ${JSON.stringify(value)} for "${id}"; valid values: ${values.map((v) => JSON.stringify(v)).join(", ")}`);
       }
+    }
+    const defaultBad = badIds.filter((id) => fromDefault.includes(id));
+    if (defaultBad.length) {
+      errors.push(`${defaultBad.map((id) => `"${id}"`).join(", ")} came from this agent's default config (registry defaultConfig), not from the caller; ` +
+        `pass a valid value explicitly in run_task's config (e.g. {${JSON.stringify(defaultBad[0])}: <one of the valid values>}), ` +
+        `or override it under agents.${this.agentId}.defaultConfig in acp-hub.config.json`);
     }
     if (errors.length) throw new Error(`${this.agentId}: ${errors.join("; ")}`);
     for (const [id, value] of entries) {
@@ -182,6 +196,9 @@ export class AcpSession {
       try {
         const res = await this.rpc(acp.methods.agent.session.setConfigOption, params);
         if (Array.isArray(res?.configOptions) && res.configOptions.length) this.configOptions = res.configOptions;
+        // Only the agent's own report counts as confirmation; otherwise the summary says it is the requested value.
+        const reported = (this.configOptions || []).find((o) => o.id === id)?.currentValue;
+        if (reported === value) delete this.configUnconfirmed[id]; else this.configUnconfirmed[id] = value;
       } catch (e) {
         throw new Error(`${this.agentId}: session/set_config_option ${id}=${JSON.stringify(value)} failed: ${errText(e)}`);
       }
@@ -193,9 +210,16 @@ export class AcpSession {
     }
   }
 
-  // {configId: currentValue} for every advertised option.
+  // {configId: currentValue} for every advertised option, as the agent reports it. A value the hub set but the
+  // agent did not echo back is shown as requested and flagged in configSource().
   configSummary() {
-    return Object.fromEntries((this.configOptions || []).map((o) => [o.id, o.currentValue]));
+    return { ...Object.fromEntries((this.configOptions || []).map((o) => [o.id, o.currentValue])), ...this.configUnconfirmed };
+  }
+
+  // {configId: "agent-reported" | "requested-unconfirmed"}. "agent-reported" means the agent's session state says
+  // so (ACP configOptions); it is the CLI's claim, not proof of which backend model served the reply.
+  configSource() {
+    return Object.fromEntries(Object.keys(this.configSummary()).map((id) => [id, id in this.configUnconfirmed ? "requested-unconfirmed" : "agent-reported"]));
   }
 
   _onUpdate(params) {

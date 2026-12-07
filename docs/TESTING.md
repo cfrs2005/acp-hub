@@ -14,6 +14,8 @@
 
 `model-check` 里的模型 id 是作者账号可用的，换账号要改脚本里的 `POSITIVE` 列表。`write-check` 要求生效配置的 `defaultPermission` 是 `allow`，否则直接退出（reject 默认值由 `config-check` 覆盖）。
 
+`smoke`、`model-check`、`write-check`、`config-check` 遍历 agent 真跑时，`list_agents` 报 `available=false`（本机没装该 agent 的可执行文件或前置程序）的 agent 打印 `SKIP  <id>: runtime not installed (...)`，不计入 PASS/FAIL，汇总行附 `N SKIP (...)`。SKIP 不是通过；用 `--only <id>`（smoke 是 `--agent <id>`）显式点名时不跳过，缺运行时照常 FAIL。注册表 `defaultConfig` 的值在当前账号下不合法（例如账号没有该模型）时，报错会注明来源是默认配置，并提示在 `run_task` 的 `config` 里显式传合法值或在 `acp-hub.config.json` 的 `agents.<id>.defaultConfig` 覆盖；不会静默换成别的值。
+
 ## 2. 实测环境
 
 macOS arm64，Node 22.23.2；`@agentclientprotocol/codex-acp` 2.13.0（内含 `@openai/codex` 0.172）、OpenCode 2.3.2、Antigravity CLI（`agy`）1.5.25，三家都已登录。
@@ -93,7 +95,7 @@ config-check 的关键几条：
 关键兼容行为：
 
 - `--acp` 单独启动会在 initialize 前退出；`--serve --acp` 可用，仍通过 stdio 通信。
-- 默认模型为 `deepseek-v4.1-flash`，可选 `hy4flash-free`，后者不是 `hy4-flash-free`。
+- 当时默认模型为 `deepseek-v4.1-flash`，可选 `hy4flash-free`，后者不是 `hy4-flash-free`（2026-12-06 起改为写死清单，默认 `hy4flash-free`，见文末）。
 - `--port 0 --host 127.0.0.1 --auth password` 避免端口冲突；未经认证的 HTTP ACP 请求返回拒绝状态。
 - WorkBuddy 在 `session/cancel` 后会让下一轮也返回 `cancelled`，已在 0.1 秒及 2 秒超时下观察到。本项目为其启用 `closeOnTimeout`，返回 `sessionClosed: true` 并回收句柄；调用方需要新建任务，不自动重试原任务。
 - 关闭会话后，测试用进程 PID 不存在，原本地端口无法连接。
@@ -157,3 +159,11 @@ config-check 的关键几条：
 - ZCode 模型检查 6/6、写入权限检查 5/5 通过；保存的 MCP 入口、真实取消后的子进程退出及新会话恢复通过。
 - 从暂存区导出的干净公开副本完成 `npm ci` 和离线检查；公开文件通过 Gitleaks 密钥扫描与个人路径检查。运行日志和本地配置未进入暂存区。
 - MCP 初始化增加安装后的发现与分配指引，客户端可从连接响应读取；新增对应断言后，MCP 离线检查为 19/19。
+
+## 12. 本机缺运行时的 SKIP 与 WorkBuddy 写死模型清单（2026-12-06）
+
+- 遍历 agent 真跑的四个脚本对 `available=false` 的 agent 打印 SKIP，汇总行注明 SKIP 数；`--only` / `--agent` 显式点名时不跳过。本机未装 ZCode：`config-check` 27/27 PASS、1 SKIP；`config-check --only zcode` 失败（required executable not found）；`smoke` 10/10 PASS、1 SKIP。
+- 实测 CodeBuddy 2.181.0：`session/set_config_option` 对任意字符串（包括 `__bad__`）都返回成功并回显为 currentValue，错误 id 要到 prompt 才报 400「模型不可用」；广告的模型列表随远端拉取成败而变。因此 WorkBuddy 的模型清单写死在注册表 `models` 字段（`hy4flash-free` 默认、`deepseek-v4.1-flash`），模型仍经 `session/set_config_option` 设置，无需启动参数通道。
+- 经 MCP：不传 model 回 PONG 且 `config.model=hy4flash-free`；显式 `deepseek-v4.1-flash` 回 PONG；`glm-5.4` 与 `__bad__` 在发 prompt 前报错，只列清单两项。`model-check --only workbuddy` 10/10 PASS（含续聊保持模型），`workbuddy-lifecycle-check` 5 项 PASS，`mcp-check`（opencode 与 workbuddy）、`skills-unit-check` 14/14、`skills-mcp-check` 19/19 通过。
+- `configSource.model` 为 `agent-reported` 表示 CLI 会话状态确认了该值，不证明后端实际应答模型。
+- 默认配置里的值不合法时（例如换账号后），报错注明来自默认配置，并提示在 `run_task` 的 `config` 显式传值或覆盖 `agents.<id>.defaultConfig`。

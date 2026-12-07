@@ -14,6 +14,9 @@ import { CONFIG, REPO_ROOT } from "./config.mjs";
 //   defaultConfig  {configId: value} applied via session/set_config_option before the first prompt;
 //                  run_task's `config` overrides it key by key. Validated against the agent's advertised
 //                  configOptions; mode-category options are refused (they would bypass sessionMode).
+//   models       fixed allow-list for config.model. When set, the hub validates `model` against this list
+//                instead of the agent's advertised options (some CLIs advertise an incomplete or account-dependent
+//                list) and still sends it via session/set_config_option. Agents without it are unchanged.
 // Goal of both: make every write / command go through session/request_permission, so acp-hub's
 // allow|reject policy is the single gate. Defaults observed 2026-12-06: codex mode "agent" and
 // opencode `permission` both auto-approve edits without asking; antigravity "default" already asks.
@@ -41,7 +44,10 @@ export const BUILTIN_AGENTS = [
     env: { WORKBUDDY_CLI },
     sessionMode: "default",
     closeOnTimeout: true, // CodeBuddy 2.181.0 retains cancellation state across turns.
-    defaultConfig: { model: "deepseek-v4.1-flash" },
+    // Pinned list: the CLI's advertised list depends on a remote fetch that can fail, and set_config_option
+    // accepts any string (a bad id only fails at prompt time), so the hub list is the gate.
+    models: ["hy4flash-free", "deepseek-v4.1-flash"],
+    defaultConfig: { model: "hy4flash-free" },
   },
 ];
 

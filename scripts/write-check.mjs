@@ -3,7 +3,8 @@
 //   1. run_task WITHOUT `permission` (default allow) -> hello.txt with content "ok" really exists
 //   2. reply_task WITHOUT `permission` (default allow) -> hello2.txt really exists
 //   3. run_task permission:"reject" -> no.txt must NOT exist, and >=1 permission request was rejected
-// usage: node scripts/write-check.mjs [--only codex|opencode|antigravity|workbuddy]
+// usage: node scripts/write-check.mjs [--only codex|opencode|antigravity|workbuddy|zcode]
+// Agents not installed locally are reported as SKIP; --only <id> runs (and fails) even when it is missing.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,15 +28,26 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [p
 const client = new Client({ name: "acp-hub-write-check", version: "0.1.0" });
 await client.connect(transport);
 const results = [];
-const settings = JSON.parse((await client.callTool({ name: "list_agents", arguments: {} })).content[0].text).settings;
+const { settings, agents: listed } = JSON.parse((await client.callTool({ name: "list_agents", arguments: {} })).content[0].text);
 if (settings.defaultPermission !== "allow") {
   console.log(`write-check expects defaultPermission "allow" but the loaded config (${settings.configFile}) sets "${settings.defaultPermission}"; use scripts/config-check.mjs for the reject default.`);
   process.exit(2);
 }
 const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); results.push(cond); };
+// Agents whose runtime list_agents reports missing are SKIPped (not PASS, not FAIL), unless named via --only.
+const skipped = [];
+const runnable = (agents, id) => {
+  const a = agents.find((x) => x.id === id);
+  if (!a || a.available || id === only) return true;
+  const why = a.resolved ? `requiredCommand ${a.requiredCommand} not found` : `command ${a.command} not found`;
+  console.log(`SKIP  ${id}: runtime not installed (${why})`);
+  skipped.push(id);
+  return false;
+};
+const skipNote = () => (skipped.length ? `, ${skipped.length} SKIP (${skipped.join(", ")})` : "");
 const call = (name, args) => client.callTool({ name, arguments: { timeout_sec: 240, ...args } }, undefined, { timeout: 300_000 });
 
-for (const agent of AGENTS) {
+for (const agent of AGENTS.filter((a) => runnable(listed, a))) {
   // 1 + 2: default (no permission field) must write.
   const cwd = tmp();
   const r = await call("run_task", { agent, prompt: writePrompt("hello.txt"), cwd });
@@ -71,5 +83,5 @@ const la = parse(await client.callTool({ name: "list_agents", arguments: {} }));
 check(la.openHandles.length === 0, `openHandles at end = ${la.openHandles.length}`);
 await client.close();
 const fails = results.filter((x) => !x).length;
-console.log(`\nWRITE CHECK: ${results.length - fails}/${results.length} PASS`);
+console.log(`\nWRITE CHECK: ${results.length - fails}/${results.length} PASS${skipNote()}`);
 process.exit(fails ? 1 : 0);

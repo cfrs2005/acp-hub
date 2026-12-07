@@ -33,14 +33,14 @@ try {
   assert.ok(!runSchema.required.includes("agent"));
   const listed = await call("list_agents", {});
   assert.equal(listed.settings.defaultAgent, "workbuddy");
-  assert.equal(listed.agents.find((a) => a.id === "workbuddy").defaultConfig.model, "deepseek-v4.1-flash");
+  assert.equal(listed.agents.find((a) => a.id === "workbuddy").defaultConfig.model, "hy4flash-free");
   console.log("PASS registered Codex transport exposes six tools and the WorkBuddy default");
   // Deliberately omit both agent and model; require a real file read, not an echoed prompt.
   const result = await call("run_task", { cwd, permission: "allow", timeout_sec: 60,
     prompt: "You are a verification subagent. Read probe.txt in the current directory and reply with only its contents. Do not change files, run unrelated tasks, or contact other agents." });
   handle = result.handle;
   assert.equal(result.agent, "workbuddy");
-  assert.equal(result.config.model, "deepseek-v4.1-flash");
+  assert.equal(result.config.model, "hy4flash-free");
   assert.equal(result.stopReason, "end_turn");
   assert.ok(result.reply.includes(token));
   assert.ok(result.toolCalls.length > 0);

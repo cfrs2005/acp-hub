@@ -38,7 +38,7 @@ User
 - Claude Code 作为 MCP 调用方，由官方客户端处理其自身认证。Hub 不需要读取或复制 Claude 的 OAuth token、Cookie 或登录会话。
 - 当前内置执行器为 `codex`、`opencode`、`antigravity`、`workbuddy`、`zcode`。**不包含 Claude ACP 执行器，也未加入 Claude Agent SDK / Claude ACP adapter 依赖。**
 - 技术上存在 [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)，但 adapter 的存在不是 Anthropic 对所有认证和部署方式的授权。本项目当前不采用它，是接入范围选择，不是认定 adapter 本身违法。
-- WorkBuddy 默认模型为 `deepseek-v4.1-flash`，可显式选择 `hy4flash-free`。仓库内通用默认执行器为 `null`，由调用方选择。
+- WorkBuddy 模型清单写死为 `hy4flash-free`（默认）和 `deepseek-v4.1-flash`。仓库内通用默认执行器为 `null`，由调用方选择。
 - 本项目不实现 Claude 订阅转 API、共享账号池、代理用户登录或绕过额度与账号限制。通用注册表仍可扩展；此说明不是阻止用户自行修改配置的技术机制。
 - ZCode 通过本地源码运行时适配到 ACP，并非官方 ZCode ACP 发行版；版本兼容与安装说明见 [ZCODE.md](ZCODE.md)。
 - 下游服务各自的账号、费用、模型授权和数据规则仍需分别遵守。本次 Anthropic 条款核对不构成对 WorkBuddy、OpenAI 或其他提供方的全面合规审计。
