@@ -6,5 +6,6 @@
   "idleTimeoutSec": 900,
   "defaultTimeoutSec": 600,
   "initTimeoutSec": 120,
+  "skillRoots": null,
   "agents": {}
 }

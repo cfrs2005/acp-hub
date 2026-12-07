@@ -14,7 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
-const AGENTS = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
+const AGENTS = ["codex", "opencode", "antigravity", "workbuddy", "zcode"].filter((a) => !only || a === only);
 const parse = (r) => JSON.parse(r.content[0].text);
 const tempDirs = [];
 process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
@@ -48,11 +48,11 @@ for (const agent of AGENTS) {
   const res2 = r2.isError ? null : parse(r2);
   const got2 = read(path.join(cwd, "hello2.txt"));
   check(got2?.trim() === "ok", `${agent} default reply_task -> hello2.txt=${JSON.stringify(got2)} stop=${res2?.stopReason} perms[${res2?.permissionRequests.length}]=${res2 ? perms(res2) : r2.content[0].text.slice(0, 200)}`);
-  if (agent === "workbuddy") {
+  if (["workbuddy", "zcode"].includes(agent)) {
     const denied = await call("reply_task", { handle: res.handle, prompt: writePrompt("denied-after-allow.txt"), permission: "reject" });
     const deniedResult = denied.isError ? null : parse(denied);
     check(read(path.join(cwd, "denied-after-allow.txt")) === null && deniedResult?.permissionRequests.some((p) => p.chosen.startsWith("reject")),
-      "workbuddy reply_task reject after allow: previous approval does not authorize another write");
+      `${agent} reply_task reject after allow: previous approval does not authorize another write`);
   }
   await call("close_task", { handle: res.handle });
 

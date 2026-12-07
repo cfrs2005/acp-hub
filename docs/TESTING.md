@@ -112,7 +112,7 @@ config-check 的关键几条：
 - `codex mcp get acp-hub --json` 确认 stdio 服务已启用，启动命令与配置文件均使用绝对路径；启动超时 30 秒，工具超时 750 秒。
 - 本地 `acp-hub.config.json` 设置 `defaultAgent: workbuddy` 和默认模型 `deepseek-v4.1-flash`；未在 Codex 配置中写入模型密钥。
 - `scripts/codex-mcp-check.mjs` 读取 Codex 保存的实际启动配置，发现四个 MCP 工具。调用 `run_task` 时不传 agent 和 model，实际返回 agent=workbuddy、config.model=deepseek-v4.1-flash、stopReason=end_turn。
-- 真实读取临时文件，返回随机校验串 `ACP_OK_549b87c4db8d`，产生 1 次工具调用，耗时 3865 毫秒。随后续聊成功，关闭后 openHandles=0，临时目录已清理。
+- 真实读取临时文件，返回随机校验串 随机校验串（不公开具体值），产生 1 次工具调用，耗时 3865 毫秒。随后续聊成功，关闭后 openHandles=0，临时目录已清理。
 - 新增默认 agent 校验后，`config-check -- --offline` 19/19 PASS；默认值类型错误、空值、未注册和已移除 agent 都被拒绝。配置允许 null，保持原有显式指定 agent 的行为。
 - 静态语法检查和 `git diff --check` 通过。
 
@@ -124,4 +124,36 @@ config-check 的关键几条：
 - 未加入 Claude ACP 执行器或 adapter 依赖；本次不进行 Claude 模型调用。
 - 客户端注册只记录本地配置读取结果，不视为桌面应用已加载工具，也不视为下游执行器注册。
 - 推送前复测：`config-check -- --offline` 19/19 PASS；11 个 JavaScript 文件语法、启动脚本语法、文档本地链接及 `git diff --check` 通过。
-- 再次通过 Codex 保存的 MCP 配置调用 WorkBuddy，省略 agent 和模型，返回 `deepseek-v4.1-flash`、随机文件内容 `ACP_OK_afb3370642ed`，1 次工具调用，3809 毫秒；续聊与关闭成功，结束时无打开句柄。
+- 再次通过 Codex 保存的 MCP 配置调用 WorkBuddy，省略 agent 和模型，返回 `deepseek-v4.1-flash`、随机文件内容 随机校验串（不公开具体值），1 次工具调用，3809 毫秒；续聊与关闭成功，结束时无打开句柄。
+
+## 10. 统一技能发现、读取与任务分配（2026-12-06）
+
+| 检查 | 结果 |
+|---|---|
+| `npm run skills-check` | 14/14 技能单元检查、18/18 MCP/ACP 传递检查通过；不调用模型 |
+| `npm run config-check -- --offline` | 21/21 通过，包括 skillRoots 配置校验 |
+| `node scripts/skills-mcp-check.mjs --registered` | 21/21 通过：Codex 保存的启动入口提供两个技能工具，完成本机目录发现、同名冲突报告和技能读取（不公开技能清单） |
+| `npm run skills-live-check` | 真实 WorkBuddy 17/17 通过，默认模型 deepseek-v4.1-flash |
+| 静态检查 | 改动的 JavaScript 语法及 `git diff --check` 通过 |
+
+技能单元检查覆盖 YAML 多行描述、无效元数据、同名冲突、稳定 ID、软链接别名合并、循环链接、扫描深度提示、垃圾目录排除、路径穿越、逃逸链接、二进制和大小限制、正文总量限制、读取期间内容变化，以及项目目录发现。MCP 检查证明同名或未知技能在 ACP 进程启动之前失败，正文/绝对目录/hash 被传入，续聊固定正文，调用与会话日志有记录。
+
+真实验证在临时目录中创建技能和 `references/proof.txt`。随机值只放在参考文件内，不放进任务提示。WorkBuddy 根据分配的技能目录读取文件，写出包含随机值、技能目录和固定标记的 `proof.json`。随后修改磁盘上的技能正文并删除输出文件，再续聊；输出被重新创建，仍使用原始技能标记。结束时所有测试会话已关闭，临时目录已清理。
+
+真实证据仅保存在本机被忽略的 `runs/skills-live-*/`，不公开路径清单、会话正文或测试随机值。
+
+本次验证了新的 MCP 连接及真实 WorkBuddy 执行；未声明其他执行器全部实测通过。当前已打开的桌面聊天工具列表未验证热更新，旧连接需要重新连接 Hub 才能加载新增工具。第一版不自动安装技能依赖或传递宿主专属工具，配套资源不做版本快照。
+
+## 11. ZCode 与公开安装指引（2026-12-06）
+
+- 补充可直接交给 AI agent 的安装提示词、执行器发现步骤和通用技能目录表，见 [AGENT-SETUP.md](AGENT-SETUP.md)；中文简版位于 README.zh-CN.md。
+- 默认发现增加 ZCode、OpenCode 项目目录、Gemini 项目目录和 Antigravity 新旧用户目录；扩展后的技能单元检查 14/14、MCP 传递检查 18/18、配置检查 21/21 通过。
+- `skills-live-check -- --agent zcode` 17/17 通过：真实目录读取、产物核对、正文更新后的续聊固定与会话关闭均通过。此前 WorkBuddy 同项验证也已通过。
+- ZCode 启动器通过显式 ZCODE_NODE、PATH 或安装目录内的工具链查找 Node.js 24+，移除了固定的 macOS arm64 Node 路径；本次真实验证仍仅覆盖 macOS arm64。
+- 公开材料仅包含源码、通用示例、验证摘要及官方来源。私人配置、技能目录清单、完整调用日志和随机验证值不随提交发布。
+
+发布前补充验证：
+
+- ZCode 模型检查 6/6、写入权限检查 5/5 通过；保存的 MCP 入口、真实取消后的子进程退出及新会话恢复通过。
+- 从暂存区导出的干净公开副本完成 `npm ci` 和离线检查；公开文件通过 Gitleaks 密钥扫描与个人路径检查。运行日志和本地配置未进入暂存区。
+- MCP 初始化增加安装后的发现与分配指引，客户端可从连接响应读取；新增对应断言后，MCP 离线检查为 19/19。

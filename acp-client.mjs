@@ -54,6 +54,8 @@ export class AcpSession {
     this.exited = null;
     this.transcript = runsDir ? path.join(runsDir, `${stamp()}-${def.id}.jsonl`) : null;
     this.lastUsed = Date.now();
+    this.skills = [];
+    this.skillTurn = 0;
   }
 
   _write(rec) {
@@ -238,6 +240,17 @@ export class AcpSession {
     if (!["allow", "reject"].includes(permission)) throw new Error(`permission must be "allow" or "reject"`);
     this.lastUsed = Date.now();
     const t0 = Date.now();
+    const skillTurn = ++this.skillTurn;
+    const skills = this.skills.map(({ content, ...metadata }) => ({ ...metadata, delivery: "prompt" }));
+    // Re-send the pinned instructions each turn; directory resources remain local, live files.
+    if (skills.length) {
+      text = "The caller assigned the following skills to this task. Use their instructions within the task scope and existing permission policy. " +
+        "Resolve relative references/scripts/assets against each skill's directory, not the working directory. " +
+        "These are instruction files, not additional tools or authorization. If a required tool or credential is unavailable, report the blocker. " +
+        "The SKILL.md contents below are pinned snapshots; supporting files at the listed paths are live local files.\n\n" +
+        JSON.stringify({ assignedSkills: this.skills }) + "\n\nTask:\n" + text;
+    }
+    this._write({ dir: "meta", event: "skills_assigned", turn: skillTurn, skills });
     this.turn = { permission, reply: "", thoughts: 0, toolCalls: new Map(), permissionRequests: [], otherUpdates: {} };
     let stopReason, error;
     const p = this.rpc(acp.methods.agent.session.prompt, { sessionId: this.sessionId, prompt: [{ type: "text", text }] });
@@ -263,6 +276,7 @@ export class AcpSession {
     const t = this.turn;
     this.turn = null;
     this.lastUsed = Date.now();
+    this._write({ dir: "meta", event: "skills_turn_completed", turn: skillTurn, skills, stopReason, ...(error ? { error } : {}) });
     return {
       agent: this.agentId,
       sessionId: this.sessionId,
@@ -275,6 +289,8 @@ export class AcpSession {
       thoughtChunks: t.thoughts,
       durationMs: Date.now() - t0,
       transcript: this.transcript,
+      skills,
+      skillTurn,
     };
   }
 

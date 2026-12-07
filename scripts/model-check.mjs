@@ -18,6 +18,8 @@ process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: t
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-model-")); tempDirs.push(d); return d; };
 
 const POSITIVE = [
+  ["zcode", "glm-5.3-flash"],
+  ["zcode", "glm-5.4"],
   ["workbuddy", "deepseek-v4.1-flash"],
   ["workbuddy", "hy4flash-free"],
   ["codex", "gpt-6.2-sol"],
@@ -25,7 +27,7 @@ const POSITIVE = [
   ["opencode", "opencode-go/glm-5.3"],
   ["antigravity", "gemini-pro-orchestrator"],
 ].filter(([a]) => !only || a === only);
-const MODE_REFUSE = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
+const MODE_REFUSE = ["codex", "opencode", "antigravity", "workbuddy", "zcode"].filter((a) => !only || a === only);
 
 const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(HERE, "..", "server.mjs")], stderr: "inherit" });
 const client = new Client({ name: "acp-hub-model-check", version: "0.1.0" });
@@ -44,8 +46,8 @@ for (const [agent, model] of POSITIVE) {
   await client.callTool({ name: "close_task", arguments: { handle: res.handle } });
 }
 
-for (const agent of ["codex", "workbuddy"].filter((a) => !only || a === only)) {
-  const expected = agent === "workbuddy" ? "hy4flash-free" : "gpt-6.2-sol";
+for (const agent of ["codex", "workbuddy", "zcode"].filter((a) => !only || a === only)) {
+  const expected = agent === "zcode" ? "glm-5.4" : agent === "workbuddy" ? "hy4flash-free" : "gpt-6.2-sol";
   const r = await run({ agent, prompt: "Reply with exactly: SHOULD-NOT-RUN", config: { model: "not-a-model" } });
   const text = r.content[0].text;
   check(r.isError === true && text.includes(expected) && !text.includes("SHOULD-NOT-RUN\""),

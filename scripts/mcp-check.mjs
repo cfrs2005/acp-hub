@@ -40,13 +40,13 @@ else {
   const la2 = parse(await client.callTool({ name: "list_agents", arguments: {} }));
   check(la2.openHandles.length === 0, `openHandles after close = ${la2.openHandles.length}`);
 }
-if (agent === "workbuddy") {
+if (["workbuddy", "zcode"].includes(agent)) {
   const timeout = await client.callTool({ name: "run_task", arguments: { agent, cwd, permission: "allow", timeout_sec: 1,
     prompt: "You are a test subagent. Run sleep 10 using Bash, then reply DONE. Do nothing else." } }, undefined, { timeout: 30_000 });
   if (timeout.isError) check(false, `timeout test: ${timeout.content[0].text}`);
   else {
     const timed = parse(timeout);
-    check(timed.stopReason === "timeout" && timed.sessionClosed === true, "WorkBuddy timeout reports sessionClosed=true");
+    check(timed.stopReason === "timeout" && timed.sessionClosed === true, `${agent} timeout reports sessionClosed=true`);
     const after = parse(await client.callTool({ name: "list_agents", arguments: {} }));
     check(after.openHandles.length === 0, "timeout removes the closed handle from the pool");
     const followup = await client.callTool({ name: "reply_task", arguments: { handle: timed.handle, prompt: "PONG" } });

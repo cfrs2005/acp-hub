@@ -18,6 +18,7 @@ const DEFAULTS = {
   idleTimeoutSec: 900,        // idle sessions are closed after this long
   defaultTimeoutSec: 600,     // per-turn timeout when the caller does not pass timeout_sec
   initTimeoutSec: 120,        // spawn + initialize + session/new timeout
+  skillRoots: null,           // null = conventional user directories; [] = project skills only
   agents: {},                 // {id: partial agent def | null}, merged over the built-in registry (agents.mjs)
 };
 
@@ -89,6 +90,13 @@ export function loadConfig() {
   if (cfg.runsDir === null || cfg.runsDir === false) cfg.runsDir = null;
   else if (typeof cfg.runsDir === "string" && cfg.runsDir) cfg.runsDir = path.resolve("runsDir" in raw ? baseDir : REPO_ROOT, expandHome(cfg.runsDir));
   else fail(file, "runsDir must be a non-empty string, null or false");
+
+  if (cfg.skillRoots !== null) {
+    if (!Array.isArray(cfg.skillRoots) || !cfg.skillRoots.every((p) => typeof p === "string" && p.trim())) {
+      fail(file, "skillRoots must be an array of non-empty paths or null");
+    }
+    cfg.skillRoots = [...new Set(cfg.skillRoots.map((p) => path.resolve(baseDir, expandHome(p))))];
+  }
 
   if (!isObj(cfg.agents)) fail(file, "agents must be an object keyed by agent id");
   cfg.agents = Object.fromEntries(Object.entries(cfg.agents).map(([id, def]) => [id, validateAgent(file, id, def, baseDir)]));

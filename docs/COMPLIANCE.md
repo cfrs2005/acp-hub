@@ -36,10 +36,11 @@ User
 ```
 
 - Claude Code 作为 MCP 调用方，由官方客户端处理其自身认证。Hub 不需要读取或复制 Claude 的 OAuth token、Cookie 或登录会话。
-- 当前内置执行器为 `codex`、`opencode`、`antigravity`、`workbuddy`。**不包含 Claude ACP 执行器，也未加入 Claude Agent SDK / Claude ACP adapter 依赖。**
+- 当前内置执行器为 `codex`、`opencode`、`antigravity`、`workbuddy`、`zcode`。**不包含 Claude ACP 执行器，也未加入 Claude Agent SDK / Claude ACP adapter 依赖。**
 - 技术上存在 [Claude ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)，但 adapter 的存在不是 Anthropic 对所有认证和部署方式的授权。本项目当前不采用它，是接入范围选择，不是认定 adapter 本身违法。
-- WorkBuddy 默认模型为 `deepseek-v4.1-flash`，可显式选择 `hy4flash-free`。本机 Codex 的本地配置另设 `defaultAgent: workbuddy`；仓库内通用默认值仍是 `null`。
+- WorkBuddy 默认模型为 `deepseek-v4.1-flash`，可显式选择 `hy4flash-free`。仓库内通用默认执行器为 `null`，由调用方选择。
 - 本项目不实现 Claude 订阅转 API、共享账号池、代理用户登录或绕过额度与账号限制。通用注册表仍可扩展；此说明不是阻止用户自行修改配置的技术机制。
+- ZCode 通过本地源码运行时适配到 ACP，并非官方 ZCode ACP 发行版；版本兼容与安装说明见 [ZCODE.md](ZCODE.md)。
 - 下游服务各自的账号、费用、模型授权和数据规则仍需分别遵守。本次 Anthropic 条款核对不构成对 WorkBuddy、OpenAI 或其他提供方的全面合规审计。
 
 ## 4. 凭据、数据与执行权限
@@ -54,6 +55,6 @@ WorkBuddy 启动脚本可读取已有本地 API key，并仅通过子进程环�
 
 本次已验证 WorkBuddy 两个模型的真实响应，以及保存于本机 Codex MCP 配置中的默认调用路径，详细结果见[测试记录](TESTING.md)。本次未调用 Claude 模型来验证 ACP 执行器，也未重启桌面应用来证明当前聊天已加载 MCP 工具。
 
-本机检查中，Codex 和 Claude Code 配置含 acp-hub；Claude Desktop 和 WorkBuddy 的 MCP 配置未含 acp-hub。它们是不同客户端，安装应用不等于注册 MCP；注册 MCP 调用方也不等于成为 ACP 执行器。这个记录是本机快照，不是仓库安装脚本会自动完成的动作。
+各 MCP 客户端须分别注册 Hub。安装应用不等于注册 MCP，注册 MCP 调用方也不等于成为 ACP 执行器。公开仓库不包含使用者的实际客户端配置或登录状态。
 
 **不能保证账号不会受限或被停用，也未评估封号概率。** 新增 Claude 执行器、改用订阅认证、开放多人服务、改变部署地区或更新上游版本之前，应重新核对对应官方条款与认证要求。

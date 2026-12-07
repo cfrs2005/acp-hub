@@ -27,6 +27,8 @@ const WORKBUDDY_CLI = process.env.WORKBUDDY_CLI || [
   .find((cli) => fs.existsSync(cli)) || "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy";
 
 export const BUILTIN_AGENTS = [
+  { id: "zcode", command: path.join(REPO_ROOT, "scripts/zcode-acp.sh"), requiredCommand: "zcode", args: [],
+    sessionMode: "build", closeOnTimeout: true, defaultConfig: { model: "glm-5.3-flash" } },
   { id: "codex", command: path.join(REPO_ROOT, "node_modules/.bin/codex-acp"), args: [], sessionMode: "read-only", defaultConfig: {} },
   { id: "opencode", command: "opencode", args: ["acp"], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: ASK_ALL }) }, defaultConfig: {} },
   { id: "antigravity", command: "agy", args: ["acp"], defaultConfig: {} },

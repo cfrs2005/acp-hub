@@ -19,7 +19,7 @@ const SERVER = path.join(HERE, "..", "server.mjs");
 const argv = process.argv.slice(2);
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
 const offline = argv.includes("--offline");
-const AGENTS = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
+const AGENTS = ["codex", "opencode", "antigravity", "workbuddy", "zcode"].filter((a) => !only || a === only);
 const tempDirs = [];
 process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
 const tmp = (p = "acp-hub-config-") => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); tempDirs.push(d); return d; };
@@ -37,6 +37,8 @@ const BAD = [
   ["unknown default agent", { defaultAgent: "missing-agent" }, /not a registered agent/],
   ["removed default agent", { defaultAgent: "workbuddy", agents: { workbuddy: null } }, /not a registered agent/],
   ["bad timeout", { idleTimeoutSec: -1 }, /idleTimeoutSec must be a positive number/],
+  ["bad skill roots", { skillRoots: "~/skills" }, /skillRoots must be/],
+  ["empty skill root", { skillRoots: [""] }, /skillRoots must be/],
   ["bad agent key", { agents: { codex: { sessionmode: "x" } } }, /unknown key "sessionmode"/],
   ["bad required command", { agents: { workbuddy: { requiredCommand: false } } }, /requiredCommand must be a non-empty string/],
   ["bad timeout policy", { agents: { workbuddy: { closeOnTimeout: "yes" } } }, /closeOnTimeout must be a boolean/],

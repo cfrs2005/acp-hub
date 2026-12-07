@@ -32,12 +32,17 @@
     "write-check": "node scripts/write-check.mjs",
     "config-check": "node scripts/config-check.mjs",
     "workbuddy-lifecycle-check": "node scripts/workbuddy-lifecycle-check.mjs",
-    "codex-mcp-check": "node scripts/codex-mcp-check.mjs"
+    "codex-mcp-check": "node scripts/codex-mcp-check.mjs",
+    "skills-check": "node scripts/skills-unit-check.mjs && node scripts/skills-mcp-check.mjs",
+    "skills-live-check": "node scripts/skills-mcp-check.mjs --live",
+    "zcode-runtime-build": "node scripts/build-zcode-runtime.mjs",
+    "zcode-check": "node scripts/zcode-check.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.13.0",
     "@agentclientprotocol/sdk": "^2.12.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
 }

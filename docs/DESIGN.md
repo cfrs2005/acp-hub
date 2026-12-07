@@ -6,7 +6,7 @@
 ## 1. 要解决的问题
 
 开发者手上常有多个编码 CLI agent（Codex、OpenCode、Antigravity……），各自独立运行、各存各的会话。
-目标：**让 Claude Code 当「大脑」，把这些 CLI 当成自己的子 agent 来派活**——拆任务、派出去、收结果、审结果，
+目标：**让 Claude Code 或其他 MCP 客户端当「大脑」，把这些 CLI 当成自己的子 agent 来派活**——拆任务、派出去、收结果、审结果，
 并且接入方式只用**官方标准协议**，不靠模拟终端、不靠私有 API、不代理 Claude 登录。WorkBuddy 启动脚本可传入已有本地 API key，具体边界见[法律与服务条款说明](COMPLIANCE.md)。
 
 非目标（v0 不做）：图形界面、任务看板、多人协作、远程/手机端、自动合并代码。
@@ -116,3 +116,19 @@ sequenceDiagram
 - 后续候选：异步任务、并行扇出、worktree 自动管理、结果 git 事实核对（借鉴 Codeg 的「不听口头汇报，自己核对 git」）。
 
 - 当前范围不包含 Claude 订阅中转或账号共享；未来接入方式变更需重新核对官方条款。协议兼容不等于使用授权，见[接入边界](COMPLIANCE.md)。
+
+## 10. 统一技能目录与分配（2026-12-06）
+
+技能选择由主 agent 决定，Hub 负责发现、读取、消除路径别名、报告同名冲突、传入任务和记录。执行 agent 使用自己的文件工具访问技能目录。第一版增加 `skills.mjs`、MCP 工具 `list_skills` / `read_skill`、配置 `skillRoots` 和 `run_task.skills`；无需新服务或数据库。
+
+`list_skills(cwd)` 返回稳定 ID、用途、真实绝对目录、来源路径和正文 SHA-256。相同真实文件的不同路径合并；同名不同文件不覆盖，必须用 ID 选择。`run_task` 在启动执行器之前完成全部选择，正文与目录作为普通 ACP 文本一并传入。使用文本不要求执行器支持嵌入资源，也不向执行器暴露 Hub 的任务派发工具。
+
+会话保存选定的正文快照，续聊重新传入，避免目录内容更新导致说明与调用记录不一致。配套文件仍从原目录实时读取，不属于快照。结果中的 `skills` 与 `skillTurn`，以及 transcript 中的 `skills_assigned` / `skills_turn_completed`，记录每轮传递情况；`skills-audit.jsonl` 记录发现、读取和选择，包括失败。关闭 `runsDir` 时不写磁盘日志。
+
+仅支持本机可访问的技能包。没有安装依赖、复制登录状态或替换执行器原有技能加载机制。`compatibility` 为声明信息；模型是否实际遵守说明需通过任务产物验证。目录访问限制仅应用于 Hub 的 `read_skill`，不构成子 agent 的文件系统沙箱。
+
+## 11. ZCode 执行器与安装入口（2026-12-06）
+
+ZCode 通过本地适配器把指定版本的源码运行时映射到 ACP；它不是原生 `zcode acp`，也不是官方 ACP 发行版。通用 ACP 驱动仍不按 agent id 分支。默认模型为 `glm-5.3-flash`，复杂任务由调用方显式选择 `glm-5.4`。依赖、模型、权限和生命周期约定见 [ZCODE.md](ZCODE.md)。
+
+安装后的主 agent 按 `list_agents → list_skills(cwd, query) → read_skill → run_task(skills)` 工作。`list_agents` 只检查注册表中的已知执行器；`list_skills` 使用约定目录及用户显式配置，返回本机真实目录。完整安装提示词和目录表见 [AGENT-SETUP.md](AGENT-SETUP.md)，避免在提示词里写死使用者的路径。

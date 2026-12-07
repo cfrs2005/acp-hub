@@ -2,18 +2,19 @@
 
 [中文说明](README.zh-CN.md)
 
-A local **stdio MCP server** that lets Claude Code (or any MCP client) act as the "brain" and dispatch work to coding CLI agents — **Codex**, **OpenCode**, **Antigravity** and **WorkBuddy** — as sub-agents over the official **Agent Client Protocol (ACP)**.
+A local **stdio MCP server** that lets Claude Code (or any MCP client) act as the "brain" and dispatch work to coding CLI agents — **Codex**, **OpenCode**, **Antigravity**, **WorkBuddy** and **ZCode** — as sub-agents over the official **Agent Client Protocol (ACP)**.
 
 - **MCP** (Model Context Protocol) is how Claude Code talks to external tools. To Claude Code, acp-hub is just an MCP toolbox.
 - **ACP** (Agent Client Protocol) is JSON-RPC over stdio between an editor/client and a coding agent. acp-hub is the ACP *client*; each coding CLI is an ACP *agent* child process.
 
-No terminal scraping or private APIs: each agent owns model authentication. The WorkBuddy launcher can pass an existing local API key through the child environment without putting it in arguments or registry data.
+No terminal scraping: each agent owns model authentication. ZCode uses a local adapter built against its source runtime; see its [version-specific integration](docs/ZCODE.md). The WorkBuddy launcher can pass an existing local API key through the child environment without putting it in arguments or registry data.
 
 ```
 Claude Code ──MCP──▶ acp-hub ──ACP──▶ codex-acp ──▶ codex app-server
                               ├─ACP──▶ opencode acp
                               ├─ACP──▶ agy acp (Antigravity)
-                              └─ACP──▶ WorkBuddy CodeBuddy --serve --acp
+                              ├─ACP──▶ WorkBuddy CodeBuddy --serve --acp
+                              └─ACP──▶ local ZCode adapter ──▶ ZCode runtime
 ```
 
 Code layout: `server.mjs` (MCP tools, `@modelcontextprotocol/sdk`) → `acp-client.mjs` (generic ACP driver, `@agentclientprotocol/sdk`) → `agents.mjs` (agent registry, plain data) + `config.mjs` (optional local config). The ACP driver never branches on agent id; adding an agent is one data entry.
@@ -35,15 +36,34 @@ Claude Code acts as an MCP client here; this release does not register Claude as
 | `opencode` | `opencode acp` | `opencode` on `PATH`, logged in to a provider |
 | `antigravity` | `agy acp` | Antigravity CLI `agy` on `PATH`, logged in |
 | `workbuddy` | `scripts/workbuddy-acp.sh` → packaged CodeBuddy | local WorkBuddy app and existing CLI authentication or API key |
+| `zcode` | `scripts/zcode-acp.sh` → local embedding adapter | installed `zcode`, Node.js 24+, built runtime and CLI login; see [ZCode setup](docs/ZCODE.md) |
 
 acp-hub never logs in on an agent's behalf; if `session/new` fails for auth reasons the error lists the agent's advertised auth methods.
+
+## Let your AI agent install and use it
+
+Copy this prompt into your local coding agent:
+
+```text
+Install https://github.com/cfrs2005/acp-hub using docs/AGENT-SETUP.md. Preserve existing
+configuration and use this machine's actual paths. After registration, call
+list_agents to find available executors, then list_skills with my project's cwd to
+find installed skills and their absolute directories. Read relevant skills, resolve
+same-name conflicts by source, and pass their ids in run_task.skills for authorized
+tasks. Do not copy credentials, private configs, catalogs or transcripts into Git.
+```
+
+The [complete setup prompt and directory map](docs/AGENT-SETUP.md) cover Codex,
+Claude Code, OpenCode, Antigravity, Gemini CLI, WorkBuddy/CodeBuddy and ZCode. The
+hub detects registered launchers and skill roots; it does not install or log in to
+all agents automatically.
 
 ## Install
 
 ```bash
 git clone https://github.com/cfrs2005/acp-hub.git
 cd acp-hub
-npm install
+npm ci
 claude mcp add -s user acp-hub -- node /path/to/acp-hub/server.mjs
 claude mcp get acp-hub        # should show Connected
 ```
@@ -86,12 +106,14 @@ Register with `codex mcp add acp-hub --env ACP_HUB_CONFIG=/absolute/path/to/acp-
 | tool | arguments | returns |
 |---|---|---|
 | `list_agents` | — | registry, whether each executable resolves, open handles, effective settings |
-| `run_task` | `agent`, `prompt`, `cwd` (absolute), `permission?`, `timeout_sec?` (default 600), `config?` | `{ handle, agent, sessionId, config, stopReason, reply, toolCalls[], permissionRequests[], durationMs, transcript, agentInfo }` |
+| `list_skills` | `cwd?`, `query?` | metadata, absolute directories, conflicts, warnings |
+| `read_skill` | `id`, `cwd?`, `path?` | instructions or a bundled text file, absolute path, SHA-256 |
+| `run_task` | `agent`, `prompt`, `cwd` (absolute), `permission?`, `timeout_sec?` (default 600), `config?`, `skills?` | `{ handle, agent, sessionId, config, stopReason, reply, toolCalls[], permissionRequests[], durationMs, transcript, agentInfo, skills, skillTurn }` |
 | `reply_task` | `handle`, `prompt`, `permission?`, `timeout_sec?` | next turn in the same session |
 | `close_task` | `handle` | closes the session and kills the agent process |
 
 - Sessions stay alive between turns; idle sessions are closed after 15 minutes (`idleTimeoutSec`); all children are killed when the server exits.
-- On timeout acp-hub sends `session/cancel` and returns `stopReason: "timeout"`. WorkBuddy 2.181.0 retains cancellation state, so its built-in `closeOnTimeout: true` also closes the session and returns `sessionClosed: true`; start a new `run_task` to continue. Other agents keep their sessions by default.
+- On timeout acp-hub sends `session/cancel` and returns `stopReason: "timeout"`. WorkBuddy 2.181.0 retains cancellation state, so its built-in `closeOnTimeout: true` also closes the session and returns `sessionClosed: true`; start a new `run_task` to continue. ZCode also closes on timeout. Other agents keep their sessions by default.
 - `config` picks a model or other session option: `{configId: value}`, e.g. codex `{"model":"gpt-6.2-sol","reasoning_effort":"high"}`, opencode `{"model":"opencode-go/glm-5.3"}`, antigravity `{"model":"gemini-pro-orchestrator"}` (model ids depend on your accounts and CLI versions). Ids and values are validated against the `configOptions` the agent advertises in `session/new`; a wrong id or value fails before any prompt is sent and the error lists the valid ones. **Session mode cannot be changed through `config`** (it would bypass the permission gate). The result's `config` shows the final value of every option.
 - Every JSON-RPC message (plus agent stderr) is appended to `runs/<timestamp>-<agent>.jsonl` unless transcripts are disabled.
 
@@ -138,6 +160,7 @@ Start from [`acp-hub.config.example.json`](acp-hub.config.example.json). Unknown
 | `defaultTimeoutSec` | `600` | default `timeout_sec` per turn (max 3600) |
 | `initTimeoutSec` | `120` | timeout for spawn + `initialize` + `session/new` |
 | `agents` | `{}` | per-id overrides merged over the built-in registry |
+| `skillRoots` | `null` | user skill search roots; null = defaults, [] = project roots only |
 
 `agents` entries accept `command`, `requiredCommand`, `args`, `env`, `sessionMode`, `closeOnTimeout`, `defaultConfig`. Each field you give replaces the built-in field as a whole (so overriding `env` drops the built-in `env`); a new id needs at least `command`; `null` removes a built-in agent. A `command` containing `/` is resolved against the config file's directory; a bare name is looked up on `PATH` (plus `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and Node's own directory, because GUI-launched MCP hosts often get a minimal `PATH`).
 
@@ -178,3 +201,23 @@ Model ids in `model-check` are the ones available to the author's accounts; edit
 ## License
 
 [MIT](LICENSE)
+
+## Shared skills
+
+The controlling agent can discover local skills and pass them to an executor through this same MCP server:
+
+- `list_skills({cwd?, query?})`: synchronously returns metadata, stable IDs, canonical absolute `directory` / `skillFile`, source aliases, `sha256`, conflicts and scan warnings. Query matches names/descriptions. Pass the task's absolute `cwd` to include project skills.
+- `read_skill({id, cwd?, path?})`: reads `SKILL.md` by default, or a relative UTF-8 resource inside that skill. Returns content and the resource hash. Traversal, escaping symlinks, binary files and files over 256 KiB are rejected.
+- `run_task({agent, cwd, prompt, skills: [idOrUniqueName], ...})`: resolves all selections before starting the agent, rejects missing or ambiguous skills, and injects each selected skill's full instructions, absolute directory and hash into the ACP prompt. A unique exact name can be used directly without a preceding list call.
+
+No skills are selected by default. Select at most 16, with a combined 512 KiB instruction budget. Same physical files are deduplicated through symlinks. Different files with the same name remain separate choices, even if their content matches; use exact IDs from `conflicts`. Malformed skills produce warnings. Discovery does not run scripts.
+
+Default user roots include the shared, Codex, Claude, CodeBuddy, OpenCode, Gemini, Antigravity and ZCode skill directories; see the [complete directory map](docs/AGENT-SETUP.md#skill-directory-map). Project roots: `.agents/skills`, `.claude/skills`, `.codex/skills`, `.codebuddy/skills`, `.opencode/skills`, `.gemini/skills`, `.agent/skills`, `.zcode/skills` directly under `cwd`; parent directories are not searched. Nested sync directories are supported; trash, Git metadata and dependencies are excluded. Choose trusted project skills because they become task instructions.
+
+Configure `skillRoots: null` for the default user roots, `[]` for project roots only, or a path array to replace user roots. Relative paths resolve against the configuration file; `~/` is expanded. Additional plugin caches must be explicitly configured. Omitting `cwd` on discovery/reading searches user roots only.
+
+The executor receives the directory explicitly and uses its own file tools for references, scripts and assets. `read_skill` belongs to the controlling MCP client, not automatically to the executor. This version assumes a shared local filesystem; it does not install dependencies, transfer credentials, or disable the executor's native skill discovery. `compatibility` is declared information, not a verified capability check. Skill instructions do not grant permissions.
+
+`SKILL.md` is pinned at task start and re-sent on every `reply_task` turn; start a new task to change skills. Its hash covers only that file; supporting files remain live. Each turn returns `skills` metadata with `delivery: "prompt"` and `skillTurn`. These fields prove what was provided, not model compliance. Discovery, reads and task selections are recorded in `runsDir/skills-audit.jsonl`; assignments and completion are recorded in the session transcript. `runsDir: null` disables disk records, while results still include skill metadata. Prompt transcripts contain the skill instructions.
+
+Run `npm run skills-check` for offline discovery, boundary, conflict and MCP/ACP transport checks. Run `npm run skills-live-check` for a real WorkBuddy test that reads a random value from the assigned skill's bundled reference, writes a proof file, and reuses the pinned instructions on the next turn. Use `-- --agent <id>` to test another executor. Live evidence is retained under `runs/skills-live-*`.
