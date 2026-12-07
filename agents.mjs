@@ -1,0 +1,74 @@
+// Agent registry: data, not branches. Adding an agent = adding one line here, or one entry under
+// `agents` in the local config file (config.mjs), which is merged over these built-ins key by key.
+// `command` may be an absolute path or a bare name resolved via PATH (+ EXTRA_PATH_DIRS).
+import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
+import { CONFIG, REPO_ROOT } from "./config.mjs";
+
+// Optional fields:
+//   env          extra env for the child process only (never touches the agent's global config files)
+//   sessionMode  ACP mode id set via session/set_mode right after session/new
+//   defaultConfig  {configId: value} applied via session/set_config_option before the first prompt;
+//                  run_task's `config` overrides it key by key. Validated against the agent's advertised
+//                  configOptions; mode-category options are refused (they would bypass sessionMode).
+// Goal of both: make every write / command go through session/request_permission, so acp-hub's
+// allow|reject policy is the single gate. Defaults observed 2026-12-06: codex mode "agent" and
+// opencode `permission` both auto-approve edits without asking; antigravity "default" already asks.
+// A config override that drops codex's sessionMode or opencode's env makes permission "reject" ineffective.
+const ASK_ALL = { edit: "ask", bash: "ask", webfetch: "ask", external_directory: "ask" };
+
+export const BUILTIN_AGENTS = [
+  { id: "codex", command: path.join(REPO_ROOT, "node_modules/.bin/codex-acp"), args: [], sessionMode: "read-only", defaultConfig: {} },
+  { id: "opencode", command: "opencode", args: ["acp"], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: ASK_ALL }) }, defaultConfig: {} },
+  { id: "antigravity", command: "agy", args: ["acp"], defaultConfig: {} },
+];
+
+// Built-ins overridden field by field (each field replaced whole, e.g. `env`), plus new ids; null removes one.
+function mergeAgents(builtin, overrides) {
+  const byId = new Map(builtin.map((a) => [a.id, a]));
+  for (const [id, o] of Object.entries(overrides || {})) {
+    if (o === null) { byId.delete(id); continue; }
+    const base = byId.get(id);
+    if (!base && !o.command) {
+      process.stderr.write(`[acp-hub] acp-hub config ${CONFIG.file}: new agent "${id}" needs a "command"\n`);
+      process.exit(1);
+    }
+    byId.set(id, { args: [], defaultConfig: {}, ...(base || {}), ...o, id });
+  }
+  return [...byId.values()];
+}
+
+export const AGENTS = mergeAgents(BUILTIN_AGENTS, CONFIG.agents);
+
+// GUI-launched MCP hosts often get a minimal PATH; make the usual install dirs visible.
+export const EXTRA_PATH_DIRS = [
+  path.join(os.homedir(), ".local/bin"),
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+  path.dirname(process.execPath), // node, for `#!/usr/bin/env node` shims like codex-acp
+];
+
+export function childPath(base = process.env.PATH || "") {
+  const parts = base.split(path.delimiter).filter(Boolean);
+  for (const d of EXTRA_PATH_DIRS) if (!parts.includes(d)) parts.push(d);
+  return parts.join(path.delimiter);
+}
+
+export function resolveCommand(command) {
+  const isExec = (p) => {
+    try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch { return false; }
+  };
+  if (path.isAbsolute(command)) return isExec(command) ? command : null;
+  for (const dir of childPath().split(path.delimiter)) {
+    const p = path.join(dir, command);
+    if (isExec(p)) return p;
+  }
+  return null;
+}
+
+export function getAgent(id) {
+  const def = AGENTS.find((a) => a.id === id);
+  if (!def) throw new Error(`unknown agent "${id}"; known: ${AGENTS.map((a) => a.id).join(", ")}`);
+  return def;
+}

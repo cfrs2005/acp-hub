@@ -1,0 +1,41 @@
+{
+  "name": "acp-hub",
+  "version": "0.1.0",
+  "description": "Local stdio MCP server that dispatches tasks to coding CLI agents over ACP",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cfrs2005/acp-hub.git"
+  },
+  "homepage": "https://github.com/cfrs2005/acp-hub#readme",
+  "keywords": [
+    "mcp",
+    "acp",
+    "agent-client-protocol",
+    "claude-code",
+    "codex",
+    "opencode",
+    "antigravity"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "acp-hub": "server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "mcp-check": "node scripts/mcp-check.mjs",
+    "model-check": "node scripts/model-check.mjs",
+    "write-check": "node scripts/write-check.mjs",
+    "config-check": "node scripts/config-check.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "^2.13.0",
+    "@agentclientprotocol/sdk": "^2.12.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}
