@@ -1,13 +1,13 @@
 # acp-hub 原始设计（2026-12-06）
 
-> 状态：v0 设计，与首版实现同日落地。验证方法与实测结果见 [`docs/TESTING.md`](TESTING.md)。
+> 状态：以 v0 设计为基础，已补充 WorkBuddy 与当前账号接入边界（2026-12-06）。验证方法与实测结果见 [`docs/TESTING.md`](TESTING.md)。
 > 调研对象：6 个多 agent 编排项目（Alma / Raft-oar / Multica / Orca / T3 Code / Codeg）的接入方式。
 
 ## 1. 要解决的问题
 
 开发者手上常有多个编码 CLI agent（Codex、OpenCode、Antigravity……），各自独立运行、各存各的会话。
 目标：**让 Claude Code 当「大脑」，把这些 CLI 当成自己的子 agent 来派活**——拆任务、派出去、收结果、审结果，
-并且接入方式只用**官方标准协议**，不靠模拟终端、不靠私有 API、不碰任何人的模型凭据。
+并且接入方式只用**官方标准协议**，不靠模拟终端、不靠私有 API、不代理 Claude 登录。WorkBuddy 启动脚本可传入已有本地 API key，具体边界见[法律与服务条款说明](COMPLIANCE.md)。
 
 非目标（v0 不做）：图形界面、任务看板、多人协作、远程/手机端、自动合并代码。
 
@@ -39,11 +39,12 @@ flowchart TB
     C -- "Codex 私有 app-server 协议" --> CS
     H -- "ACP" --> O
     H -- "ACP" --> A
+    H -- "ACP" --> W["WorkBuddy CodeBuddy --serve --acp"]
 ```
 
 两个标准各管一段：
 - **MCP**（Model Context Protocol）：Claude Code 接外部工具的官方方式。acp-hub 对大脑来说是一个 MCP 工具箱。
-- **ACP**：acp-hub 作为 ACP client 去驱动各家 agent。Claude Code 只会当 MCP client，不会当 ACP client，所以中间需要这层转接。
+- **ACP**：acp-hub 作为 ACP client 去驱动各家 agent。在本项目架构中，Claude Code 作为 MCP client，由 hub 负责 ACP 转接；这不是对所有扩展或适配器能力的断言。
 
 ## 4. ACP 一轮对话
 
@@ -67,23 +68,26 @@ sequenceDiagram
 
 传输：stdin/stdout 每行一条 JSON-RPC 2.0；stderr 只进日志。
 
-## 5. 三家接入
+## 5. 内置接入
 
 | id | 启动命令 | ACP 来源 | 登录态 |
 |---|---|---|---|
 | codex | `node_modules/.bin/codex-acp` | ACP 官方组织的转换器 `@agentclientprotocol/codex-acp`，内部 spawn `codex app-server` 并双向翻译 | 复用 `~/.codex`（ChatGPT 登录） |
 | opencode | `opencode acp` | 原生 | OpenCode 自己的凭据 |
 | antigravity | `agy acp` | 原生 | agy 自己的 Google 登录 |
+| workbuddy | `scripts/workbuddy-acp.sh` → CodeBuddy `--serve --acp` | 内置 CLI ACP | 已有本地 API key；未验证 CLI 登录回退 |
+
+当前不包含 Claude ACP 执行器。Claude Code 的 MCP 调用方身份与下游执行器注册是不同方向。
 
 ## 6. 关键设计决定
 
 1. **注册表是数据不是代码**：`agents.mjs` 每家一行 `{id, command, args}`；ACP 驱动里禁止按 agent id 分支。接第四家 = 加一行。（借鉴 Orca 的 `AcpLaunchSpec`。）
 2. **不提供 fs/terminal 客户端能力**：agent 用自己的文件与命令工具，acp-hub 只做派活、看进度、批权限、拿结果。
 3. **权限默认 allow**（项目作者的选择，v0 初版是默认 reject；可在配置文件里用 `defaultPermission: "reject"` 改回）：写文件/跑命令的 `request_permission` 默认选 allow，子 agent 直接改 `cwd`；大脑传 `permission: "reject"` 即只读。每次请求都记进结果，供大脑审查。`cwd` 指向独立 git worktree 或临时目录更安全（只提醒，不强制）。codex `sessionMode: read-only` 与 opencode 注入的 `ask` 配置保留不动——它们保证每家写操作都真发 `request_permission`，`reject` 才咬得住；mode 类 config 仍禁改。验证脚本 `scripts/write-check.mjs`。
-4. **不碰凭据**：模型调用、登录都留在各家 CLI 内部；需要认证时如实报错，不代登录。
+4. **认证留在 CLI**：不代登录，不收集 Claude 订阅凭据。WorkBuddy 包装脚本只把已有本地 API key 通过子进程环境传入，不写入注册表或命令参数。
 5. **会话池**：`run_task` 返回 handle，进程保活，`reply_task` 续聊；空闲 15 分钟（`idleTimeoutSec`）回收，服务退出时杀光子进程。
 6. **可复盘**：原始 JSON-RPC 往来逐行写 `runs/<时间>-<agent>.jsonl`（`runsDir` 可改目录或设 `null` 关闭）。
-7. **同步调用 + 超时**：MCP 工具调用阻塞到本轮结束；超时发 `session/cancel` 并返回 `timeout`。
+7. **同步调用 + 超时**：MCP 工具调用阻塞到本轮结束；超时发 `session/cancel` 并返回 `timeout`。WorkBuddy 启用 `closeOnTimeout`，随后关闭进程并回收句柄，避免下一轮沿用取消状态。
 8. **本地配置不进仓库**：`$ACP_HUB_CONFIG` → 仓库根 `acp-hub.config.json`（gitignore）→ `~/.config/acp-hub/config.json`，全部键有内置默认值；`agents` 按 id 与内置注册表合并，仍是数据不是分支。
 
 ## 7. MCP 工具面
@@ -91,7 +95,7 @@ sequenceDiagram
 | 工具 | 参数 | 返回 |
 |---|---|---|
 | `list_agents` | — | 注册表 + 可执行文件是否存在 + 打开的 handle + 生效配置 |
-| `run_task` | agent, prompt, cwd, permission=defaultPermission, timeout_sec=600, config? | handle, sessionId, config, stopReason, reply, toolCalls[], permissionRequests[], durationMs, transcript |
+| `run_task` | agent（有 defaultAgent 时可省略）, prompt, cwd, permission=defaultPermission, timeout_sec=600, config? | handle, sessionId, config, stopReason, reply, toolCalls[], permissionRequests[], durationMs, transcript |
 | `reply_task` | handle, prompt, permission=defaultPermission, timeout_sec? | 同上 |
 | `close_task` | handle | ok |
 
@@ -108,5 +112,7 @@ sequenceDiagram
 
 - 上游版本敏感：codex-acp 钉了 `@openai/codex` 版本，与本机 codex CLI 版本不同；各家 ACP 实现随版本变化。
 - 同步阻塞：长任务会占住大脑一次工具调用；后续可加 `start_task` + `poll_task` 异步模式。
-- 隔离只到目录：没有容器/VM；并行改同一仓库需大脑先建 worktree。
-- 后续候选：异步任务、并行扇出、把 Claude Code 自己（claude-agent-acp）也作为子 agent、worktree 自动管理、结果 git 事实核对（借鉴 Codeg 的「不听口头汇报，自己核对 git」）。
+- `cwd` 不是隔离边界：没有容器/VM，agent 可能访问目录外；worktree 用于分开代码改动。
+- 后续候选：异步任务、并行扇出、worktree 自动管理、结果 git 事实核对（借鉴 Codeg 的「不听口头汇报，自己核对 git」）。
+
+- 当前范围不包含 Claude 订阅中转或账号共享；未来接入方式变更需重新核对官方条款。协议兼容不等于使用授权，见[接入边界](COMPLIANCE.md)。

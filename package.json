@@ -30,7 +30,9 @@
     "mcp-check": "node scripts/mcp-check.mjs",
     "model-check": "node scripts/model-check.mjs",
     "write-check": "node scripts/write-check.mjs",
-    "config-check": "node scripts/config-check.mjs"
+    "config-check": "node scripts/config-check.mjs",
+    "workbuddy-lifecycle-check": "node scripts/workbuddy-lifecycle-check.mjs",
+    "codex-mcp-check": "node scripts/codex-mcp-check.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.13.0",

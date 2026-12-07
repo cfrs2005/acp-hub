@@ -13,15 +13,19 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
 const parse = (r) => JSON.parse(r.content[0].text);
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-model-"));
+const tempDirs = [];
+process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-model-")); tempDirs.push(d); return d; };
 
 const POSITIVE = [
+  ["workbuddy", "deepseek-v4.1-flash"],
+  ["workbuddy", "hy4flash-free"],
   ["codex", "gpt-6.2-sol"],
   ["opencode", "opencode-go/deepseek-v4.1-flash"],
   ["opencode", "opencode-go/glm-5.3"],
   ["antigravity", "gemini-pro-orchestrator"],
 ].filter(([a]) => !only || a === only);
-const MODE_REFUSE = ["codex", "opencode", "antigravity"].filter((a) => !only || a === only);
+const MODE_REFUSE = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
 
 const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(HERE, "..", "server.mjs")], stderr: "inherit" });
 const client = new Client({ name: "acp-hub-model-check", version: "0.1.0" });
@@ -40,13 +44,14 @@ for (const [agent, model] of POSITIVE) {
   await client.callTool({ name: "close_task", arguments: { handle: res.handle } });
 }
 
-if (!only || only === "codex") {
-  const r = await run({ agent: "codex", prompt: "Reply with exactly: SHOULD-NOT-RUN", config: { model: "not-a-model" } });
+for (const agent of ["codex", "workbuddy"].filter((a) => !only || a === only)) {
+  const expected = agent === "workbuddy" ? "hy4flash-free" : "gpt-6.2-sol";
+  const r = await run({ agent, prompt: "Reply with exactly: SHOULD-NOT-RUN", config: { model: "not-a-model" } });
   const text = r.content[0].text;
-  check(r.isError === true && text.includes("gpt-6.2-sol") && !text.includes("SHOULD-NOT-RUN\""),
-    `codex model=not-a-model -> isError=${r.isError} lists gpt-6.2-sol=${text.includes("gpt-6.2-sol")} msg=${JSON.stringify(text.slice(0, 300))}`);
-  const r2 = await run({ agent: "codex", prompt: "x", config: { modle: "gpt-6.2-sol" } });
-  check(r2.isError === true && /valid configIds: .*model/.test(r2.content[0].text), `codex configId typo -> ${JSON.stringify(r2.content[0].text.slice(0, 300))}`);
+  check(r.isError === true && text.includes(expected) && !text.includes("SHOULD-NOT-RUN\""),
+    `${agent} model=not-a-model -> isError=${r.isError} lists ${expected}=${text.includes(expected)} msg=${JSON.stringify(text.slice(0, 300))}`);
+  const r2 = await run({ agent, prompt: "x", config: { modle: expected } });
+  check(r2.isError === true && /valid configIds: .*model/.test(r2.content[0].text), `${agent} configId typo -> ${JSON.stringify(r2.content[0].text.slice(0, 300))}`);
 }
 
 for (const agent of MODE_REFUSE) {

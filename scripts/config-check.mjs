@@ -4,12 +4,13 @@
 //   2. defaultPermission="reject": tools/list advertises default "reject", and run_task WITHOUT `permission`
 //      cannot write a file (>=1 permission request rejected); runsDir=null -> transcript null;
 //      a config-added agent shows up in list_agents.
-// usage: node scripts/config-check.mjs [--only codex|opencode|antigravity] [--offline]
+// usage: node scripts/config-check.mjs [--only codex|opencode|antigravity|workbuddy] [--offline]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { BUILTIN_AGENTS } from "../agents.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -18,8 +19,10 @@ const SERVER = path.join(HERE, "..", "server.mjs");
 const argv = process.argv.slice(2);
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
 const offline = argv.includes("--offline");
-const AGENTS = ["codex", "opencode", "antigravity"].filter((a) => !only || a === only);
-const tmp = (p = "acp-hub-config-") => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const AGENTS = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
+const tempDirs = [];
+process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+const tmp = (p = "acp-hub-config-") => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); tempDirs.push(d); return d; };
 const parse = (r) => JSON.parse(r.content[0].text);
 const results = [];
 const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); results.push(cond); };
@@ -29,8 +32,14 @@ const writeConfig = (obj) => { const f = path.join(tmp(), "config.json"); fs.wri
 const BAD = [
   ["unknown key", { defaultPermision: "reject" }, /unknown key "defaultPermision"/],
   ["bad permission", { defaultPermission: "yes" }, /defaultPermission must be/],
+  ["bad default agent type", { defaultAgent: false }, /defaultAgent must be/],
+  ["empty default agent", { defaultAgent: " " }, /defaultAgent must be/],
+  ["unknown default agent", { defaultAgent: "missing-agent" }, /not a registered agent/],
+  ["removed default agent", { defaultAgent: "workbuddy", agents: { workbuddy: null } }, /not a registered agent/],
   ["bad timeout", { idleTimeoutSec: -1 }, /idleTimeoutSec must be a positive number/],
   ["bad agent key", { agents: { codex: { sessionmode: "x" } } }, /unknown key "sessionmode"/],
+  ["bad required command", { agents: { workbuddy: { requiredCommand: false } } }, /requiredCommand must be a non-empty string/],
+  ["bad timeout policy", { agents: { workbuddy: { closeOnTimeout: "yes" } } }, /closeOnTimeout must be a boolean/],
   ["new agent w/o command", { agents: { foo: { args: ["acp"] } } }, /needs a "command"/],
   ["not JSON", "{ nope", /cannot parse JSON/],
 ];
@@ -42,7 +51,10 @@ const missing = spawnSync(process.execPath, [SERVER], { env: { ...process.env, A
 check(missing.status !== 0 && /missing file/.test(missing.stderr), `ACP_HUB_CONFIG -> missing file: exit=${missing.status}`);
 
 // 2. defaultPermission=reject over MCP.
-const cfgFile = writeConfig({ defaultPermission: "reject", runsDir: null, agents: { "fake-agent": { command: "acp-hub-no-such-binary", args: ["acp"] } } });
+const cfgFile = writeConfig({ defaultAgent: "fake-agent", defaultPermission: "reject", runsDir: null, agents: {
+  "fake-agent": { command: "acp-hub-no-such-binary", args: ["acp"] },
+  "missing-runtime": { command: process.execPath, requiredCommand: "acp-hub-no-such-runtime" },
+} });
 const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...process.env, ACP_HUB_CONFIG: cfgFile }, stderr: "inherit" });
 const client = new Client({ name: "acp-hub-config-check", version: "0.1.0" });
 await client.connect(transport);
@@ -54,10 +66,15 @@ check(rt?.inputSchema?.properties?.permission?.default === "reject" && rp?.input
   `tools/list: run_task/reply_task permission default = ${rt?.inputSchema?.properties?.permission?.default}/${rp?.inputSchema?.properties?.permission?.default}`);
 const la = parse(await client.callTool({ name: "list_agents", arguments: {} }));
 const fake = la.agents.find((a) => a.id === "fake-agent");
-check(la.settings.defaultPermission === "reject" && la.settings.runsDir === null && la.settings.configFile === cfgFile && fake && fake.available === false && la.agents.length === 4,
+check(la.settings.defaultPermission === "reject" && la.settings.runsDir === null && la.settings.configFile === cfgFile && fake && fake.available === false && la.agents.length === BUILTIN_AGENTS.length + 2,
   `list_agents settings=${JSON.stringify(la.settings)} agents=${la.agents.map((a) => `${a.id}:${a.available}`).join(",")}`);
 const fr = await client.callTool({ name: "run_task", arguments: { agent: "fake-agent", prompt: "x", cwd: tmp() } });
+const defaultRun = await client.callTool({ name: "run_task", arguments: { prompt: "x", cwd: tmp() } });
+check(rt?.inputSchema?.properties?.agent?.default === "fake-agent" && !rt.inputSchema.required?.includes("agent") && la.settings.defaultAgent === "fake-agent" && defaultRun.isError === true && /fake-agent: executable not found/.test(defaultRun.content[0].text), "omitted agent uses configured default");
 check(fr.isError === true && /executable not found/.test(fr.content[0].text), `run_task(fake-agent) -> ${JSON.stringify(fr.content[0].text.slice(0, 120))}`);
+const missingRuntime = parse(await client.callTool({ name: "list_agents", arguments: {} })).agents.find((a) => a.id === "missing-runtime");
+const mr = await client.callTool({ name: "run_task", arguments: { agent: "missing-runtime", prompt: "x", cwd: tmp() } });
+check(missingRuntime?.available === false && mr.isError === true && /required executable not found/.test(mr.content[0].text), "missing runtime: unavailable and fails before spawn");
 
 if (!offline) {
   for (const agent of AGENTS) {

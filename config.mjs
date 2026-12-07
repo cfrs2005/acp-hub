@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 export const REPO_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 const DEFAULTS = {
+  defaultAgent: null,         // null requires callers to choose an agent explicitly
   defaultPermission: "allow", // project owner's choice; set "reject" for read-only-by-default
   runsDir: "runs",            // transcript dir (relative to repo root); null/false = do not write transcripts
   idleTimeoutSec: 900,        // idle sessions are closed after this long
@@ -20,7 +21,7 @@ const DEFAULTS = {
   agents: {},                 // {id: partial agent def | null}, merged over the built-in registry (agents.mjs)
 };
 
-const AGENT_KEYS = ["command", "args", "env", "sessionMode", "defaultConfig"];
+const AGENT_KEYS = ["command", "requiredCommand", "args", "env", "sessionMode", "closeOnTimeout", "defaultConfig"];
 
 function expandHome(p) {
   return p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p;
@@ -51,15 +52,17 @@ function validateAgent(file, id, def, baseDir) {
   if (!isObj(def)) fail(file, `agents.${id} must be an object or null`);
   for (const k of Object.keys(def)) if (!AGENT_KEYS.includes(k)) fail(file, `agents.${id}: unknown key "${k}" (allowed: ${AGENT_KEYS.join(", ")})`);
   const out = { ...def };
-  if ("command" in def) {
-    if (typeof def.command !== "string" || !def.command) fail(file, `agents.${id}.command must be a non-empty string`);
-    const c = expandHome(def.command);
+  for (const key of ["command", "requiredCommand"]) {
+    if (!(key in def)) continue;
+    if (typeof def[key] !== "string" || !def[key]) fail(file, `agents.${id}.${key} must be a non-empty string`);
+    const c = expandHome(def[key]);
     // A path with a separator is resolved against the config file's directory; a bare name goes through PATH.
-    out.command = c.includes("/") && !path.isAbsolute(c) ? path.resolve(baseDir, c) : c;
+    out[key] = c.includes("/") && !path.isAbsolute(c) ? path.resolve(baseDir, c) : c;
   }
   if ("args" in def && !(Array.isArray(def.args) && def.args.every((a) => typeof a === "string"))) fail(file, `agents.${id}.args must be a string array`);
   if ("env" in def && !(isObj(def.env) && Object.values(def.env).every((v) => typeof v === "string"))) fail(file, `agents.${id}.env must be an object of strings`);
   if ("sessionMode" in def && def.sessionMode !== null && typeof def.sessionMode !== "string") fail(file, `agents.${id}.sessionMode must be a string or null`);
+  if ("closeOnTimeout" in def && typeof def.closeOnTimeout !== "boolean") fail(file, `agents.${id}.closeOnTimeout must be a boolean`);
   if ("defaultConfig" in def && !isObj(def.defaultConfig)) fail(file, `agents.${id}.defaultConfig must be an object`);
   return out;
 }
@@ -78,6 +81,7 @@ export function loadConfig() {
   }
   const cfg = { ...DEFAULTS, ...raw, file };
 
+  if (cfg.defaultAgent !== null && (typeof cfg.defaultAgent !== "string" || !cfg.defaultAgent.trim())) fail(file, "defaultAgent must be a non-empty string or null");
   if (!["allow", "reject"].includes(cfg.defaultPermission)) fail(file, `defaultPermission must be "allow" or "reject"`);
   for (const k of ["idleTimeoutSec", "defaultTimeoutSec", "initTimeoutSec"]) if (!posNum(cfg[k])) fail(file, `${k} must be a positive number`);
   if (cfg.defaultTimeoutSec > 3600) fail(file, "defaultTimeoutSec must be <= 3600");

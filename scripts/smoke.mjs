@@ -14,7 +14,9 @@ const agents = only ? [getAgent(only)] : AGENTS;
 const TIMEOUT = 240;
 const results = [];
 
-function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-smoke-")); }
+const tempDirs = [];
+process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+function tmp() { const d = fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-smoke-")); tempDirs.push(d); return d; }
 
 async function runCase(agentId, name, fn) {
   const t0 = Date.now();
@@ -64,7 +66,7 @@ for (const def of agents) {
     return { ok, ...summarize(res), detail: `want token in reply + >=1 toolCall; reply=${JSON.stringify(res.reply.slice(0, 300))} toolCalls=${JSON.stringify(res.toolCalls)} error=${res.error ?? ""}` };
   });
 
-  if (def.id === "opencode") {
+  if (["opencode", "workbuddy"].includes(def.id)) {
     await runCase(def.id, "c:multi", async () => {
       const word = `zebra${crypto.randomBytes(3).toString("hex")}`;
       const s = await AcpSession.start(def, { cwd: tmp() });

@@ -79,6 +79,7 @@ export class AcpSession {
 
   async _boot(cwd, config = {}) {
     const def = this.def;
+    if (def.requiredCommand && !resolveCommand(def.requiredCommand)) throw new Error(`${def.id}: required executable not found: ${def.requiredCommand}`);
     const bin = resolveCommand(def.command);
     if (!bin) throw new Error(`${def.id}: executable not found: ${def.command}`);
     this._write({ dir: "meta", spawn: { command: bin, args: def.args, cwd } });
@@ -249,6 +250,7 @@ export class AcpSession {
         this._write({ dir: "meta", timeout: timeoutSec });
         await this.conn.agent.notify(acp.methods.agent.session.cancel, { sessionId: this.sessionId }).catch(() => {});
         await Promise.race([p.catch(() => {}), sleep(CANCEL_GRACE_MS)]);
+        if (this.def.closeOnTimeout) await this.close();
       } else {
         stopReason = res.stopReason;
       }
@@ -265,6 +267,7 @@ export class AcpSession {
       agent: this.agentId,
       sessionId: this.sessionId,
       stopReason,
+      ...(stopReason === "timeout" && this.def.closeOnTimeout ? { sessionClosed: true } : {}),
       ...(error ? { error } : {}),
       reply: t.reply,
       toolCalls: [...t.toolCalls.values()],

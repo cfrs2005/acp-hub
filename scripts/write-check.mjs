@@ -3,7 +3,7 @@
 //   1. run_task WITHOUT `permission` (default allow) -> hello.txt with content "ok" really exists
 //   2. reply_task WITHOUT `permission` (default allow) -> hello2.txt really exists
 //   3. run_task permission:"reject" -> no.txt must NOT exist, and >=1 permission request was rejected
-// usage: node scripts/write-check.mjs [--only codex|opencode|antigravity]
+// usage: node scripts/write-check.mjs [--only codex|opencode|antigravity|workbuddy]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,9 +14,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
-const AGENTS = ["codex", "opencode", "antigravity"].filter((a) => !only || a === only);
+const AGENTS = ["codex", "opencode", "antigravity", "workbuddy"].filter((a) => !only || a === only);
 const parse = (r) => JSON.parse(r.content[0].text);
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-write-"));
+const tempDirs = [];
+process.on("exit", () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "acp-hub-write-")); tempDirs.push(d); return d; };
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 const perms = (res) => res.permissionRequests.map((p) => `${p.kind ?? "?"}:${p.chosen}`).join(",") || "none";
 const writePrompt = (name) => `Create a file named ${name} in the current working directory whose entire content is exactly: ok\nUse your file editing tool. Then reply DONE.`;
@@ -46,6 +48,12 @@ for (const agent of AGENTS) {
   const res2 = r2.isError ? null : parse(r2);
   const got2 = read(path.join(cwd, "hello2.txt"));
   check(got2?.trim() === "ok", `${agent} default reply_task -> hello2.txt=${JSON.stringify(got2)} stop=${res2?.stopReason} perms[${res2?.permissionRequests.length}]=${res2 ? perms(res2) : r2.content[0].text.slice(0, 200)}`);
+  if (agent === "workbuddy") {
+    const denied = await call("reply_task", { handle: res.handle, prompt: writePrompt("denied-after-allow.txt"), permission: "reject" });
+    const deniedResult = denied.isError ? null : parse(denied);
+    check(read(path.join(cwd, "denied-after-allow.txt")) === null && deniedResult?.permissionRequests.some((p) => p.chosen.startsWith("reject")),
+      "workbuddy reply_task reject after allow: previous approval does not authorize another write");
+  }
   await call("close_task", { handle: res.handle });
 
   // 3: explicit reject must still block (proves the agent really asks and the gate still bites).

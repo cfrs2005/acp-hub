@@ -7,6 +7,8 @@ import fs from "node:fs";
 import { CONFIG, REPO_ROOT } from "./config.mjs";
 
 // Optional fields:
+//   requiredCommand  prerequisite executable checked before launching a wrapper
+//   closeOnTimeout   close agents that cannot safely reuse a cancelled session
 //   env          extra env for the child process only (never touches the agent's global config files)
 //   sessionMode  ACP mode id set via session/set_mode right after session/new
 //   defaultConfig  {configId: value} applied via session/set_config_option before the first prompt;
@@ -17,11 +19,28 @@ import { CONFIG, REPO_ROOT } from "./config.mjs";
 // opencode `permission` both auto-approve edits without asking; antigravity "default" already asks.
 // A config override that drops codex's sessionMode or opencode's env makes permission "reject" ineffective.
 const ASK_ALL = { edit: "ask", bash: "ask", webfetch: "ask", external_directory: "ask" };
+const WORKBUDDY_CLI = process.env.WORKBUDDY_CLI || [
+  "/Applications/WorkBuddy.app",
+  "/Applications/WorkBuddy AI.app",
+  path.join(os.homedir(), "Applications/WorkBuddy.app"),
+].map((app) => path.join(app, "Contents/Resources/app.asar.unpacked/cli/bin/codebuddy"))
+  .find((cli) => fs.existsSync(cli)) || "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy";
 
 export const BUILTIN_AGENTS = [
   { id: "codex", command: path.join(REPO_ROOT, "node_modules/.bin/codex-acp"), args: [], sessionMode: "read-only", defaultConfig: {} },
   { id: "opencode", command: "opencode", args: ["acp"], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: ASK_ALL }) }, defaultConfig: {} },
   { id: "antigravity", command: "agy", args: ["acp"], defaultConfig: {} },
+  {
+    id: "workbuddy",
+    command: path.join(REPO_ROOT, "scripts/workbuddy-acp.sh"),
+    requiredCommand: WORKBUDDY_CLI,
+    args: ["--serve", "--acp", "--acp-transport", "stdio", "--host", "127.0.0.1", "--port", "0", "--auth", "password",
+      "--permission-mode", "default", "--setting-sources", "none", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'],
+    env: { WORKBUDDY_CLI },
+    sessionMode: "default",
+    closeOnTimeout: true, // CodeBuddy 2.181.0 retains cancellation state across turns.
+    defaultConfig: { model: "deepseek-v4.1-flash" },
+  },
 ];
 
 // Built-ins overridden field by field (each field replaced whole, e.g. `env`), plus new ids; null removes one.

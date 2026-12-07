@@ -1,5 +1,6 @@
 {
   "_comment": "Copy to acp-hub.config.json (gitignored), ~/.config/acp-hub/config.json, or any path set in $ACP_HUB_CONFIG. Every key is optional; the values below are the built-in defaults. See README for the `agents` override format.",
+  "defaultAgent": null,
   "defaultPermission": "allow",
   "runsDir": "runs",
   "idleTimeoutSec": 900,

@@ -1,16 +1,16 @@
 # 测试记录
 
-acp-hub 的正确性全部靠**真打三家 agent** 的脚本证明，不用 mock：协议层的坑（谁发不发权限请求、配置项长什么样、子进程是否真退出）只有真跑才看得见。每个脚本给每家 agent 新建一个系统临时目录当 `cwd`，不碰仓库本身。
+测试包括真实 agent 调用及不消耗模型额度的配置校验。第 2–4 节保留首版三家 agent 的历史结果；第 6 节起记录本次 WorkBuddy 与本地 Codex MCP 验证，不能据此声称本次重跑了所有 agent。任务使用系统临时目录作为 `cwd`，避免改动仓库。
 
 ## 1. 五个验证脚本
 
 | 脚本 | 经过 MCP 吗 | 测什么 | 判定 |
 |---|---|---|---|
-| `scripts/smoke.mjs [--agent id]` | 否，直接用 `acp-client.mjs` | a. 回指定短语 PONG；b. 读临时目录里随机生成的 `secret.txt` 并回出内容；c.（仅 opencode）两轮续聊，第二轮答出第一轮让它记住的词 | a/c 看回复；b 要求回复含随机 token **且**至少 1 次工具调用，证明真读了文件 |
-| `scripts/mcp-check.mjs [--agent id]` | 是，起 `server.mjs` 当 MCP 子进程 | tools/list 有四个工具；list_agents 三家可执行文件都在；run_task 回 PONG；reply_task 同会话答出上一轮；close_task 后 openHandles=0 | 全部 PASS |
+| `scripts/smoke.mjs [--agent id]` | 否，直接用 `acp-client.mjs` | a. 回指定短语 PONG；b. 读临时目录里随机生成的 `secret.txt` 并回出内容；c.（opencode / workbuddy）两轮续聊，第二轮答出第一轮让它记住的词 | a/c 看回复；b 要求回复含随机 token **且**至少 1 次工具调用，证明真读了文件 |
+| `scripts/mcp-check.mjs [--agent id]` | 是，起 `server.mjs` 当 MCP 子进程 | tools/list 有四个工具；list_agents 所选 agent 可执行文件存在；run_task 回 PONG；reply_task 同会话答出上一轮；close_task 后 openHandles=0 | 全部 PASS |
 | `scripts/model-check.mjs [--only id]` | 是 | 正例：`config.model` 指定模型后回显一致且模型真回答；负例：非法 model、拼错的 configId、三家各传 `mode` 都必须在发 prompt 前报错 | 正例看 `config.model` 与回复；负例看 `isError` 与报错内容 |
 | `scripts/write-check.mjs [--only id]` | 是 | 不传 `permission`（默认 allow）时 run_task 真写出 `hello.txt`；reply_task 续聊真写出 `hello2.txt`；传 `reject` 时 `no.txt` 不存在且至少 1 次权限请求被拒 | 直接检查磁盘上的文件 |
-| `scripts/config-check.mjs [--only id] [--offline]` | 是，用临时配置 `ACP_HUB_CONFIG` | 6 种非法配置 + 不存在的配置文件都让服务启动即失败；`defaultPermission: "reject"` 时工具 schema 默认值变 reject、run_task 不传 permission 写不出文件；`runsDir: null` 时 transcript 为 null；配置里新增的 agent 出现在 list_agents 且可执行文件缺失时报错 | `--offline` 只跑不耗模型额度的部分 |
+| `scripts/config-check.mjs [--only id] [--offline]` | 是，用临时配置 `ACP_HUB_CONFIG` | 非法配置（含默认 agent 和启动策略）+ 不存在的配置文件都让服务启动即失败；`defaultPermission: "reject"` 时工具 schema 默认值变 reject、run_task 不传 permission 写不出文件；`runsDir: null` 时 transcript 为 null；配置里新增的 agent 出现在 list_agents 且可执行文件缺失时报错 | `--offline` 只跑不耗模型额度的部分 |
 
 `model-check` 里的模型 id 是作者账号可用的，换账号要改脚本里的 `POSITIVE` 列表。`write-check` 要求生效配置的 `defaultPermission` 是 `allow`，否则直接退出（reject 默认值由 `config-check` 覆盖）。
 
@@ -74,9 +74,54 @@ config-check 的关键几条：
 - **被拒后的 stopReason 各家不同**：codex / opencode 是 `cancelled`，antigravity 是 `end_turn`，判断「是否写成」要看磁盘或 `permissionRequests[]`，不能只看 stopReason。
 - **codex 写一次文件可能发多次权限请求**（实测 2 次），opencode 3 次；allow 下都由 hub 自动放行。
 
-## 6. 未验证
+## 6. WorkBuddy 本地接入（2026-12-06）
+
+环境：macOS arm64，Node 22.22.2，WorkBuddy 5.12.3，内置 CodeBuddy 2.181.0。
+使用已有本地 API key，由启动脚本放入子进程环境；测试在临时目录中执行，不修改应用配置。
+
+| 检查 | 结果 |
+|---|---|
+| `smoke -- --agent workbuddy` | 3/3 PASS：回复、读取随机文件、多轮记忆 |
+| `mcp-check -- --agent workbuddy` | PASS：发现、默认模型调用、续聊、关闭、超时回收和拒绝复用已关闭句柄 |
+| `model-check -- --only workbuddy` | 6/6 PASS：DeepSeek 与 Hy4 真实响应、错误模型、错误配置键、禁止修改 mode、无残留句柄 |
+| `write-check -- --only workbuddy` | 5/5 PASS：默认写入、续聊写入、同一会话先允许后拒绝、新会话拒绝、无残留句柄 |
+| `config-check -- --offline` | 14/14 PASS：配置校验、前置程序缺失、默认权限声明 |
+| `config-check -- --only workbuddy` | 默认 reject 的真实写入请求被拒绝，文件未创建，transcript 为 null；该次脚本 14/14 PASS，随后新增超时策略类型校验已通过上方离线检查 |
+| `workbuddy-lifecycle-check` | 5 项 PASS：默认模型、仅本地监听及 HTTP 认证、超时关闭、新会话可用、正常关闭进程及端口 |
+| 静态检查 | 所有 `.mjs` 通过 `node --check`，启动脚本通过 `bash -n`，`git diff --check` 通过 |
+
+关键兼容行为：
+
+- `--acp` 单独启动会在 initialize 前退出；`--serve --acp` 可用，仍通过 stdio 通信。
+- 默认模型为 `deepseek-v4.1-flash`，可选 `hy4flash-free`，后者不是 `hy4-flash-free`。
+- `--port 0 --host 127.0.0.1 --auth password` 避免端口冲突；未经认证的 HTTP ACP 请求返回拒绝状态。
+- WorkBuddy 在 `session/cancel` 后会让下一轮也返回 `cancelled`，已在 0.1 秒及 2 秒超时下观察到。本项目为其启用 `closeOnTimeout`，返回 `sessionClosed: true` 并回收句柄；调用方需要新建任务，不自动重试原任务。
+- 关闭会话后，测试用进程 PID 不存在，原本地端口无法连接。
+
+本次没有重跑 Codex / Antigravity 的模型请求；OpenCode 在此 Mac 上未找到。未验证没有 API key 时的 CLI 登录回退、其他 WorkBuddy 版本和非 macOS 平台。
+
+## 7. 未验证
 
 - 未登录时的报错路径（实测时三家都已登录）。
 - opencode 注入的 `ask` 配置与用户全局 permission 规则冲突时谁优先。
 - codex 在 `read-only` 下联网是否一定需要批准（预期需要，因此 `reject` 时不能联网）。
 - 非 macOS 平台、Node 20。
+
+## 8. 本地 Codex MCP 注册（2026-12-06）
+
+- `codex mcp get acp-hub --json` 确认 stdio 服务已启用，启动命令与配置文件均使用绝对路径；启动超时 30 秒，工具超时 750 秒。
+- 本地 `acp-hub.config.json` 设置 `defaultAgent: workbuddy` 和默认模型 `deepseek-v4.1-flash`；未在 Codex 配置中写入模型密钥。
+- `scripts/codex-mcp-check.mjs` 读取 Codex 保存的实际启动配置，发现四个 MCP 工具。调用 `run_task` 时不传 agent 和 model，实际返回 agent=workbuddy、config.model=deepseek-v4.1-flash、stopReason=end_turn。
+- 真实读取临时文件，返回随机校验串 `ACP_OK_549b87c4db8d`，产生 1 次工具调用，耗时 3865 毫秒。随后续聊成功，关闭后 openHandles=0，临时目录已清理。
+- 新增默认 agent 校验后，`config-check -- --offline` 19/19 PASS；默认值类型错误、空值、未注册和已移除 agent 都被拒绝。配置允许 null，保持原有显式指定 agent 的行为。
+- 静态语法检查和 `git diff --check` 通过。
+
+验证覆盖保存的 Codex MCP 启动配置及其真实模型调用；本次没有重启桌面应用，当前已打开聊天的工具热加载未验证。
+
+## 9. 条款与文档更新（2026-12-06）
+
+- 核对 Anthropic 官方条款、地区政策、使用政策、Agent SDK 套餐说明及 MCP 文档，来源和日期见 [COMPLIANCE.md](COMPLIANCE.md)。
+- 未加入 Claude ACP 执行器或 adapter 依赖；本次不进行 Claude 模型调用。
+- 客户端注册只记录本地配置读取结果，不视为桌面应用已加载工具，也不视为下游执行器注册。
+- 推送前复测：`config-check -- --offline` 19/19 PASS；11 个 JavaScript 文件语法、启动脚本语法、文档本地链接及 `git diff --check` 通过。
+- 再次通过 Codex 保存的 MCP 配置调用 WorkBuddy，省略 agent 和模型，返回 `deepseek-v4.1-flash`、随机文件内容 `ACP_OK_afb3370642ed`，1 次工具调用，3809 毫秒；续聊与关闭成功，结束时无打开句柄。
